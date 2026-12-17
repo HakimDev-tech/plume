@@ -1,0 +1,28 @@
+name: D3D11 Windows build
+
+on:
+  push:
+    paths:
+      - "CMakeLists.txt"
+      - "plume_d3d11_*"
+      - "plume_render_interface*.h"
+      - ".github/workflows/d3d11-windows.yml"
+  pull_request:
+    paths:
+      - "CMakeLists.txt"
+      - "plume_d3d11_*"
+      - "plume_render_interface*.h"
+      - ".github/workflows/d3d11-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DPLUME_BUILD_EXAMPLES=OFF
+      - name: Build Plume
+        run: cmake --build build --config Release --target plume --parallel
