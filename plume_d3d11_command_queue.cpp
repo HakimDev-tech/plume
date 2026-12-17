@@ -29,6 +29,36 @@ D3D11EventSync *asEventSync(RenderCommandFence *fence) noexcept {
     return dynamic_cast<D3D11EventSync *>(fence);
 }
 
+uint32_t mipExtent(uint32_t value, uint32_t mip) noexcept {
+    return std::max(1u, value >> std::min(mip, 31u));
+}
+
+bool getSubresource(const D3D11Texture *texture, uint32_t mip, uint32_t array,
+                    UINT &subresource, uint32_t &width, uint32_t &height,
+                    uint32_t &depth) noexcept {
+    if (!texture || !texture->valid || mip >= texture->desc.mipLevels ||
+        array >= texture->desc.arraySize ||
+        (texture->desc.dimension == RenderTextureDimension::TEXTURE_3D && array != 0))
+        return false;
+    width = mipExtent(texture->desc.width, mip);
+    height = texture->desc.dimension == RenderTextureDimension::TEXTURE_1D
+        ? 1u : mipExtent(texture->desc.height, mip);
+    depth = texture->desc.dimension == RenderTextureDimension::TEXTURE_3D
+        ? mipExtent(texture->desc.depth, mip) : 1u;
+    subresource = D3D11CalcSubresource(mip, array, texture->desc.mipLevels);
+    return true;
+}
+
+DXGI_FORMAT resolveFormat(const D3D11Texture *texture) noexcept {
+    if (!texture) return DXGI_FORMAT_UNKNOWN;
+    switch (texture->desc.format) {
+    case RenderFormat::D16_UNORM: return DXGI_FORMAT_D16_UNORM;
+    case RenderFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+    case RenderFormat::D32_FLOAT_S8_UINT: return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    default: return D3D11ToDXGIFormat(texture->desc.format);
+    }
+}
+
 } // namespace
 
 D3D11CommandList::D3D11CommandList(D3D11CommandQueue *commandQueue)
@@ -514,12 +544,306 @@ void D3D11CommandList::clearDepthStencil(bool clearDepth, bool clearStencil,
     if (flags) deferredContext->ClearDepthStencilView(activeFramebuffer->depthView.Get(),
         flags, depthValue, static_cast<UINT8>(stencilValue));
 }
-void D3D11CommandList::copyBufferRegion(RenderBufferReference, RenderBufferReference, uint64_t) { reject("copyBufferRegion"); }
-void D3D11CommandList::copyTextureRegion(const RenderTextureCopyLocation &, const RenderTextureCopyLocation &, uint32_t, uint32_t, uint32_t, const RenderBox *) { reject("copyTextureRegion"); }
-void D3D11CommandList::copyBuffer(const RenderBuffer *, const RenderBuffer *) { reject("copyBuffer"); }
-void D3D11CommandList::copyTexture(const RenderTexture *, const RenderTexture *) { reject("copyTexture"); }
-void D3D11CommandList::resolveTexture(const RenderTexture *, const RenderTexture *) { reject("resolveTexture"); }
-void D3D11CommandList::resolveTextureRegion(const RenderTexture *, uint32_t, uint32_t, const RenderTexture *, const RenderRect *, RenderResolveMode) { reject("resolveTextureRegion"); }
+void D3D11CommandList::copyBufferRegion(
+    RenderBufferReference dstReference, RenderBufferReference srcReference,
+    uint64_t size) {
+    auto *dst = dynamic_cast<const D3D11Buffer *>(dstReference.ref);
+    auto *src = dynamic_cast<const D3D11Buffer *>(srcReference.ref);
+    if (!recording || !valid || !deferredContext || !dst || !src ||
+        !dst->valid || !src->valid || dst->context != queue->deviceContext ||
+        src->context != queue->deviceContext || !size ||
+        dstReference.offset > dst->desc.size || srcReference.offset > src->desc.size ||
+        size > dst->desc.size - dstReference.offset ||
+        size > src->desc.size - srcReference.offset ||
+        dstReference.offset > UINT_MAX || srcReference.offset > UINT_MAX ||
+        size > UINT_MAX - dstReference.offset || size > UINT_MAX - srcReference.offset ||
+        dst->desc.heapType != RenderHeapType::DEFAULT) {
+        reject("copyBufferRegion has incompatible resources, heap types or out-of-range byte offsets");
+        return;
+    }
+    D3D11_BOX sourceBox = {};
+    sourceBox.left = static_cast<UINT>(srcReference.offset);
+    sourceBox.right = static_cast<UINT>(srcReference.offset + size);
+    sourceBox.top = 0;
+    sourceBox.bottom = 1;
+    sourceBox.front = 0;
+    sourceBox.back = 1;
+    deferredContext->CopySubresourceRegion(dst->resource.Get(), 0,
+        static_cast<UINT>(dstReference.offset), 0, 0, src->resource.Get(), 0,
+        &sourceBox);
+}
+
+void D3D11CommandList::copyTextureRegion(
+    const RenderTextureCopyLocation &dstLocation,
+    const RenderTextureCopyLocation &srcLocation,
+    uint32_t dstX, uint32_t dstY, uint32_t dstZ, const RenderBox *srcBox) {
+    if (!recording || !valid || !deferredContext) {
+        reject("copyTextureRegion outside a valid recording");
+        return;
+    }
+
+    if (dstLocation.type != RenderTextureCopyType::SUBRESOURCE ||
+        !dstLocation.texture) {
+        reject("copyTextureRegion requires a destination texture subresource");
+        return;
+    }
+    auto *dst = dynamic_cast<const D3D11Texture *>(dstLocation.texture);
+    UINT dstSubresource = 0;
+    uint32_t dstWidth = 0, dstHeight = 0, dstDepth = 0;
+    if (!dst || dst->context != queue->deviceContext ||
+        !getSubresource(dst, dstLocation.subresource.mipLevel,
+                        dstLocation.subresource.arrayIndex, dstSubresource,
+                        dstWidth, dstHeight, dstDepth)) {
+        reject("copyTextureRegion destination is foreign or has an invalid subresource");
+        return;
+    }
+
+    if (srcLocation.type == RenderTextureCopyType::SUBRESOURCE &&
+        srcLocation.texture) {
+        auto *src = dynamic_cast<const D3D11Texture *>(srcLocation.texture);
+        UINT srcSubresource = 0;
+        uint32_t srcWidth = 0, srcHeight = 0, srcDepth = 0;
+        if (!src || src->context != queue->deviceContext ||
+            !getSubresource(src, srcLocation.subresource.mipLevel,
+                           srcLocation.subresource.arrayIndex, srcSubresource,
+                           srcWidth, srcHeight, srcDepth) ||
+            src->desc.dimension != dst->desc.dimension ||
+            src->desc.format != dst->desc.format ||
+            src->desc.multisampling.sampleCount != dst->desc.multisampling.sampleCount) {
+            reject("copyTextureRegion texture source is incompatible with destination");
+            return;
+        }
+        D3D11_BOX box = {};
+        if (srcBox) {
+            if (srcBox->left < 0 || srcBox->top < 0 || srcBox->front < 0 ||
+                srcBox->right <= srcBox->left || srcBox->bottom <= srcBox->top ||
+                srcBox->back <= srcBox->front ||
+                static_cast<uint32_t>(srcBox->right) > srcWidth ||
+                static_cast<uint32_t>(srcBox->bottom) > srcHeight ||
+                static_cast<uint32_t>(srcBox->back) > srcDepth) {
+                reject("copyTextureRegion source box is empty or outside the source mip");
+                return;
+            }
+            box.left = static_cast<UINT>(srcBox->left);
+            box.top = static_cast<UINT>(srcBox->top);
+            box.front = static_cast<UINT>(srcBox->front);
+            box.right = static_cast<UINT>(srcBox->right);
+            box.bottom = static_cast<UINT>(srcBox->bottom);
+            box.back = static_cast<UINT>(srcBox->back);
+        } else {
+            box.left = 0; box.top = 0; box.front = 0;
+            box.right = srcWidth; box.bottom = srcHeight; box.back = srcDepth;
+        }
+        const uint32_t copyWidth = box.right - box.left;
+        const uint32_t copyHeight = box.bottom - box.top;
+        const uint32_t copyDepth = box.back - box.front;
+        if (dstX > dstWidth || copyWidth > dstWidth - dstX ||
+            dstY > dstHeight || copyHeight > dstHeight - dstY ||
+            dstZ > dstDepth || copyDepth > dstDepth - dstZ) {
+            reject("copyTextureRegion destination region exceeds the destination mip");
+            return;
+        }
+        deferredContext->CopySubresourceRegion(dst->resource.Get(), dstSubresource,
+            dstX, dstY, dstZ, src->resource.Get(), srcSubresource, &box);
+        return;
+    }
+
+    if (srcLocation.type == RenderTextureCopyType::PLACED_FOOTPRINT &&
+        srcLocation.buffer) {
+        auto *src = dynamic_cast<const D3D11Buffer *>(srcLocation.buffer);
+        const auto &footprint = srcLocation.placedFootprint;
+        if (!src || src->context != queue->deviceContext || !src->valid ||
+            src->desc.heapType != RenderHeapType::UPLOAD || src->uploadMapped ||
+            srcLocation.placedFootprint.format != dst->desc.format ||
+            !footprint.width || !footprint.height || !footprint.depth ||
+            !footprint.rowWidth || footprint.rowWidth < footprint.width) {
+            reject("copyTextureRegion placed footprint requires a compatible unmapped D3D11 upload buffer");
+            return;
+        }
+
+        const uint32_t blockWidth = RenderFormatBlockWidth(footprint.format);
+        const uint32_t blockHeight = blockWidth;
+        const uint32_t blockBytes = RenderFormatSize(footprint.format);
+        const uint64_t rowPitch = ((static_cast<uint64_t>(footprint.rowWidth) +
+            blockWidth - 1) / blockWidth) * blockBytes;
+        const uint64_t rowCount = (static_cast<uint64_t>(footprint.height) +
+            blockHeight - 1) / blockHeight;
+        const uint64_t slicePitch = rowPitch * rowCount;
+        RenderBox source = srcBox ? *srcBox :
+            RenderBox(0, 0, static_cast<int32_t>(footprint.width),
+                      static_cast<int32_t>(footprint.height), 0,
+                      static_cast<int32_t>(footprint.depth));
+        if (source.left < 0 || source.top < 0 || source.front < 0 ||
+            source.right <= source.left || source.bottom <= source.top ||
+            source.back <= source.front ||
+            static_cast<uint32_t>(source.right) > footprint.width ||
+            static_cast<uint32_t>(source.bottom) > footprint.height ||
+            static_cast<uint32_t>(source.back) > footprint.depth) {
+            reject("copyTextureRegion placed-footprint source box is invalid");
+            return;
+        }
+        const uint32_t copyWidth = static_cast<uint32_t>(source.right - source.left);
+        const uint32_t copyHeight = static_cast<uint32_t>(source.bottom - source.top);
+        const uint32_t copyDepth = static_cast<uint32_t>(source.back - source.front);
+        if (dst->desc.format != footprint.format ||
+            dstX > dstWidth || copyWidth > dstWidth - dstX ||
+            dstY > dstHeight || copyHeight > dstHeight - dstY ||
+            dstZ > dstDepth || copyDepth > dstDepth - dstZ ||
+            (dstX % blockWidth) || (dstY % blockHeight) ||
+            (static_cast<uint32_t>(source.left) % blockWidth) ||
+            (static_cast<uint32_t>(source.top) % blockHeight)) {
+            reject("copyTextureRegion placed-footprint destination/source alignment or bounds are invalid");
+            return;
+        }
+        const uint64_t sourceOffset = footprint.offset +
+            static_cast<uint64_t>(source.front) * slicePitch +
+            (static_cast<uint64_t>(source.top) / blockHeight) * rowPitch +
+            (static_cast<uint64_t>(source.left) / blockWidth) * blockBytes;
+        const uint64_t lastRow = (copyHeight + blockHeight - 1) / blockHeight;
+        const uint64_t lastSlice = (copyDepth - 1) * slicePitch;
+        const uint64_t lastBytes = ((copyWidth + blockWidth - 1) / blockWidth) * blockBytes;
+        if (sourceOffset > src->uploadData.size() ||
+            lastSlice > src->uploadData.size() - sourceOffset ||
+            (lastRow - 1) * rowPitch > src->uploadData.size() - sourceOffset - lastSlice ||
+            lastBytes > src->uploadData.size() - sourceOffset - lastSlice -
+                (lastRow - 1) * rowPitch) {
+            reject("copyTextureRegion placed footprint exceeds its upload buffer");
+            return;
+        }
+        D3D11_BOX destinationBox = {};
+        destinationBox.left = dstX;
+        destinationBox.top = dstY;
+        destinationBox.front = dstZ;
+        destinationBox.right = dstX + copyWidth;
+        destinationBox.bottom = dstY + copyHeight;
+        destinationBox.back = dstZ + copyDepth;
+        const uint8_t *data = src->uploadData.data() + sourceOffset;
+        deferredContext->UpdateSubresource(dst->resource.Get(), dstSubresource,
+            &destinationBox, data, static_cast<UINT>(rowPitch),
+            static_cast<UINT>(slicePitch));
+        return;
+    }
+
+    reject("copyTextureRegion source must be a texture subresource or an upload-buffer placed footprint");
+}
+
+void D3D11CommandList::copyBuffer(const RenderBuffer *dstBuffer,
+                                 const RenderBuffer *srcBuffer) {
+    auto *dst = dynamic_cast<const D3D11Buffer *>(dstBuffer);
+    auto *src = dynamic_cast<const D3D11Buffer *>(srcBuffer);
+    if (!recording || !valid || !deferredContext || !dst || !src ||
+        !dst->valid || !src->valid || dst->context != queue->deviceContext ||
+        src->context != queue->deviceContext || dst->desc.size != src->desc.size ||
+        dst->desc.heapType != RenderHeapType::DEFAULT) {
+        reject("copyBuffer requires compatible D3D11 buffers of equal size and a DEFAULT destination");
+        return;
+    }
+    deferredContext->CopyResource(dst->resource.Get(), src->resource.Get());
+}
+
+void D3D11CommandList::copyTexture(const RenderTexture *dstTexture,
+                                  const RenderTexture *srcTexture) {
+    auto *dst = dynamic_cast<const D3D11Texture *>(dstTexture);
+    auto *src = dynamic_cast<const D3D11Texture *>(srcTexture);
+    if (!recording || !valid || !deferredContext || !dst || !src ||
+        !dst->valid || !src->valid || dst->context != queue->deviceContext ||
+        src->context != queue->deviceContext ||
+        dst->desc.dimension != src->desc.dimension ||
+        dst->desc.width != src->desc.width || dst->desc.height != src->desc.height ||
+        dst->desc.depth != src->desc.depth || dst->desc.mipLevels != src->desc.mipLevels ||
+        dst->desc.arraySize != src->desc.arraySize || dst->desc.format != src->desc.format ||
+        dst->desc.multisampling.sampleCount != src->desc.multisampling.sampleCount) {
+        reject("copyTexture requires identical compatible D3D11 texture descriptions");
+        return;
+    }
+    deferredContext->CopyResource(dst->resource.Get(), src->resource.Get());
+}
+
+void D3D11CommandList::resolveTexture(const RenderTexture *dstTexture,
+                                     const RenderTexture *srcTexture) {
+    auto *dst = dynamic_cast<const D3D11Texture *>(dstTexture);
+    auto *src = dynamic_cast<const D3D11Texture *>(srcTexture);
+    if (!recording || !valid || !deferredContext || !dst || !src ||
+        !dst->valid || !src->valid || dst->context != queue->deviceContext ||
+        src->context != queue->deviceContext ||
+        dst->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
+        src->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
+        dst->desc.width != src->desc.width || dst->desc.height != src->desc.height ||
+        dst->desc.format != src->desc.format ||
+        dst->desc.multisampling.sampleCount != 1 ||
+        src->desc.multisampling.sampleCount <= 1 ||
+        RenderFormatIsDepth(dst->desc.format)) {
+        reject("resolveTexture supports matching color 2D textures with multisampled source and single-sample destination");
+        return;
+    }
+    const DXGI_FORMAT format = resolveFormat(dst);
+    if (format == DXGI_FORMAT_UNKNOWN) {
+        reject("resolveTexture destination format has no DXGI mapping");
+        return;
+    }
+    deferredContext->ResolveSubresource(dst->resource.Get(), 0,
+        src->resource.Get(), 0, format);
+}
+
+void D3D11CommandList::resolveTextureRegion(
+    const RenderTexture *dstTexture, uint32_t dstX, uint32_t dstY,
+    const RenderTexture *srcTexture, const RenderRect *srcRect,
+    RenderResolveMode resolveMode) {
+    auto *dst = dynamic_cast<const D3D11Texture *>(dstTexture);
+    auto *src = dynamic_cast<const D3D11Texture *>(srcTexture);
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+    if (!recording || !valid || !deferredContext || !dst || !src ||
+        !dst->valid || !src->valid || dst->context != queue->deviceContext ||
+        src->context != queue->deviceContext ||
+        dst->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
+        src->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
+        dst->desc.format != src->desc.format ||
+        dst->desc.multisampling.sampleCount != 1 ||
+        src->desc.multisampling.sampleCount <= 1 ||
+        FAILED(deferredContext.As(&context1)) || !context1) {
+        reject("resolveTextureRegion requires compatible 2D textures and ID3D11DeviceContext1");
+        return;
+    }
+    D3D11_RESOLVE_MODE mode = D3D11_RESOLVE_MODE_AVERAGE;
+    switch (resolveMode) {
+    case RenderResolveMode::MIN: mode = D3D11_RESOLVE_MODE_MIN; break;
+    case RenderResolveMode::MAX: mode = D3D11_RESOLVE_MODE_MAX; break;
+    case RenderResolveMode::AVERAGE: mode = D3D11_RESOLVE_MODE_AVERAGE; break;
+    default:
+        reject("resolveTextureRegion received an unknown resolve mode");
+        return;
+    }
+    RECT sourceRect = {};
+    const RECT *sourceRectPtr = nullptr;
+    if (srcRect) {
+        if (srcRect->left < 0 || srcRect->top < 0 ||
+            srcRect->right <= srcRect->left || srcRect->bottom <= srcRect->top ||
+            static_cast<uint32_t>(srcRect->right) > src->desc.width ||
+            static_cast<uint32_t>(srcRect->bottom) > src->desc.height) {
+            reject("resolveTextureRegion source rectangle is invalid");
+            return;
+        }
+        sourceRect.left = srcRect->left;
+        sourceRect.top = srcRect->top;
+        sourceRect.right = srcRect->right;
+        sourceRect.bottom = srcRect->bottom;
+        sourceRectPtr = &sourceRect;
+    }
+    const uint32_t width = srcRect ? static_cast<uint32_t>(srcRect->right - srcRect->left) : src->desc.width;
+    const uint32_t height = srcRect ? static_cast<uint32_t>(srcRect->bottom - srcRect->top) : src->desc.height;
+    if (dstX > dst->desc.width || width > dst->desc.width - dstX ||
+        dstY > dst->desc.height || height > dst->desc.height - dstY) {
+        reject("resolveTextureRegion destination rectangle exceeds destination texture");
+        return;
+    }
+    const DXGI_FORMAT format = resolveFormat(dst);
+    if (format == DXGI_FORMAT_UNKNOWN) {
+        reject("resolveTextureRegion destination format has no DXGI mapping");
+        return;
+    }
+    context1->ResolveSubresourceRegion(dst->resource.Get(), 0, dstX, dstY,
+        src->resource.Get(), 0, sourceRectPtr, format, mode);
+}
 void D3D11CommandList::buildBottomLevelAS(const RenderAccelerationStructure *, RenderBufferReference, const RenderBottomLevelASBuildInfo &) { reject("buildBottomLevelAS"); }
 void D3D11CommandList::buildTopLevelAS(const RenderAccelerationStructure *, RenderBufferReference, RenderBufferReference, const RenderTopLevelASBuildInfo &) { reject("buildTopLevelAS"); }
 void D3D11CommandList::discardTexture(const RenderTexture *) { reject("discardTexture (D3D12-only operation)"); }
@@ -550,8 +874,9 @@ D3D11CommandQueue::D3D11CommandQueue(
     : deviceContext(context), type(commandListType) {
     if (!deviceContext || !deviceContext->isValid()) {
         error = "Cannot create command queue: invalid D3D11 device context.";
-    } else if (type != RenderCommandListType::DIRECT) {
-        error = "D3D11 currently supports only a serialized DIRECT queue; COMPUTE/COPY queues are unavailable.";
+    } else if (type != RenderCommandListType::DIRECT &&
+               type != RenderCommandListType::COPY) {
+        error = "D3D11 supports serialized DIRECT and COPY queues; COMPUTE is unavailable.";
     } else {
         valid = true;
         return;
@@ -600,7 +925,7 @@ void D3D11CommandQueue::executeCommandLists(
         return;
     }
 
-    std::lock_guard<std::mutex> lock(submissionMutex);
+    std::lock_guard<std::mutex> lock(deviceContext->immediateContextMutex);
 
     std::vector<D3D11CommandList *> nativeLists;
     nativeLists.reserve(commandListCount);
