@@ -149,12 +149,12 @@ void D3D11CommandList::end() {
     // complete and before the native command list can be submitted.
     for (const UploadBufferUse &use : uploadBuffers) {
         if (!use.buffer ||
-            (use.flushPrimary && !use.buffer->flushUploadData())) {
+            (use.flushPrimary && !use.buffer->flushUploadData(deferredContext.Get()))) {
             reject("flushing a persistently mapped D3D11 vertex/index/copy upload buffer failed");
             return;
         }
         for (uint32_t page : use.constantPages) {
-            if (!use.buffer->flushConstantPage(page)) {
+            if (!use.buffer->flushConstantPage(page, deferredContext.Get())) {
                 reject("flushing a persistently mapped D3D11 constant-buffer page failed");
                 return;
             }
