@@ -137,9 +137,8 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         break;
     case RenderHeapType::UPLOAD:
     case RenderHeapType::GPU_UPLOAD:
-        native.Usage = D3D11_USAGE_DYNAMIC;
-        native.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        break;
+        error = "GPU_UPLOAD heaps have no D3D11 equivalent.";
+        return;
     case RenderHeapType::READBACK:
         native.Usage = D3D11_USAGE_STAGING;
         native.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -150,8 +149,12 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         return;
     }
 
-    if ((desc.flags & RenderBufferFlag::CONSTANT) && (native.ByteWidth % 16 != 0)) {
-        error = "D3D11 constant-buffer size must be a multiple of 16 bytes.";
+    if ((desc.flags & RenderBufferFlag::CONSTANT) &&
+        ((native.ByteWidth % 16 != 0) ||
+         (desc.flags & (RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
+                        RenderBufferFlag::STORAGE | RenderBufferFlag::FORMATTED |
+                        RenderBufferFlag::UNORDERED_ACCESS)))) {
+        error = "D3D11 constant buffers require 16-byte size alignment and cannot combine with other bind usages.";
         return;
     }
     if (desc.flags & (RenderBufferFlag::FORMATTED | RenderBufferFlag::STORAGE |
@@ -398,6 +401,56 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         error = "D3D11 texture-view creation failed (HRESULT=" +
             std::to_string(static_cast<unsigned long>(hr)) + ").";
         return;
+    }
+
+    // Render-target/depth resources can also be sampled; create the SRV separately.
+    if (td.flags & (RenderTextureFlag::RENDER_TARGET | RenderTextureFlag::DEPTH_TARGET)) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+        srvDesc.Format = RenderFormatIsDepth(td.format)
+            ? (td.format == RenderFormat::D16_UNORM ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT)
+            : format;
+        if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
+            if (td.multisampling.sampleCount > 1) {
+                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+            } else {
+                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                srvDesc.Texture2D.MostDetailedMip = mostDetailedMip;
+                srvDesc.Texture2D.MipLevels = mipLevels;
+            }
+            const HRESULT srvHr = texture->context->device->CreateShaderResourceView(
+                texture->resource.Get(), &srvDesc, &srv);
+            if (FAILED(srvHr)) {
+                error = "CreateShaderResourceView failed for render/depth target.";
+                return;
+            }
+        }
+    }
+
+    if (td.flags & RenderTextureFlag::UNORDERED_ACCESS) {
+        if (td.multisampling.sampleCount > 1) {
+            error = "D3D11 UAV views do not support multisampled textures.";
+            return;
+        }
+        D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+        uavDesc.Format = format;
+        if (td.dimension == RenderTextureDimension::TEXTURE_1D) {
+            uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE1D;
+            uavDesc.Texture1D.MipSlice = mostDetailedMip;
+        } else if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
+            uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+            uavDesc.Texture2D.MipSlice = mostDetailedMip;
+        } else {
+            uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+            uavDesc.Texture3D.MipSlice = mostDetailedMip;
+            uavDesc.Texture3D.FirstWSlice = 0;
+            uavDesc.Texture3D.WSize = td.depth;
+        }
+        const HRESULT uavHr = texture->context->device->CreateUnorderedAccessView(
+            texture->resource.Get(), &uavDesc, &uav);
+        if (FAILED(uavHr)) {
+            error = "CreateUnorderedAccessView failed for texture.";
+            return;
+        }
     }
     valid = true;
 }
