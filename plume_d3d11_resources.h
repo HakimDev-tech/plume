@@ -1,0 +1,87 @@
+// plume
+// Copyright (c) 2024 renderbag and contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE file for details.
+
+#pragma once
+
+#include "plume_d3d11_device.h"
+#include "plume_render_interface.h"
+
+#include <string>
+#include <vector>
+
+namespace plume {
+
+DXGI_FORMAT D3D11ToDXGIFormat(RenderFormat format) noexcept;
+
+struct D3D11Buffer final : RenderBuffer {
+    D3D11DeviceContext *context = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> resource;
+    RenderBufferDesc desc;
+    bool valid = false;
+    std::string error;
+
+    D3D11Buffer(D3D11DeviceContext *context, const RenderBufferDesc &desc,
+                const void *initialData = nullptr);
+    void *map(uint32_t subresource = 0, const RenderRange *readRange = nullptr) override;
+    void unmap(uint32_t subresource = 0, const RenderRange *writtenRange = nullptr) override;
+    std::unique_ptr<RenderBufferFormattedView> createBufferFormattedView(RenderFormat format) override;
+    void setName(const std::string &name) override;
+    uint64_t getDeviceAddress() const override { return 0; }
+};
+
+struct D3D11Texture final : RenderTexture {
+    D3D11DeviceContext *context = nullptr;
+    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+    Microsoft::WRL::ComPtr<ID3D11Texture1D> texture1D;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture2D;
+    Microsoft::WRL::ComPtr<ID3D11Texture3D> texture3D;
+    RenderTextureDesc desc;
+    bool valid = false;
+    std::string error;
+
+    D3D11Texture(D3D11DeviceContext *context, const RenderTextureDesc &desc);
+    std::unique_ptr<RenderTextureView> createTextureView(const RenderTextureViewDesc &desc) const override;
+    void setName(const std::string &name) override;
+};
+
+struct D3D11TextureView final : RenderTextureView {
+    const D3D11Texture *texture = nullptr;
+    RenderTextureViewDesc desc;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> dsv;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
+    bool valid = false;
+    std::string error;
+
+    D3D11TextureView(const D3D11Texture *texture, const RenderTextureViewDesc &desc);
+};
+
+struct D3D11Framebuffer final : RenderFramebuffer {
+    D3D11DeviceContext *context = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> colorViews;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depthView;
+    bool depthReadOnly = false;
+    bool valid = false;
+    std::string error;
+
+    D3D11Framebuffer(D3D11DeviceContext *context, const RenderFramebufferDesc &desc);
+    uint32_t getWidth() const override { return width; }
+    uint32_t getHeight() const override { return height; }
+};
+
+struct D3D11Shader final : RenderShader {
+    std::vector<uint8_t> bytecode;
+    std::string entryPointName;
+    bool valid = false;
+    std::string error;
+
+    D3D11Shader(const void *data, uint64_t size, const char *entryPointName,
+                RenderShaderFormat format);
+    void setName(const std::string &name) override;
+};
+
+} // namespace plume
