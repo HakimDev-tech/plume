@@ -157,14 +157,20 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         error = "D3D11 constant buffers require 16-byte size alignment and cannot combine with other bind usages.";
         return;
     }
-    if (desc.flags & (RenderBufferFlag::FORMATTED | RenderBufferFlag::STORAGE |
-                      RenderBufferFlag::UNORDERED_ACCESS | RenderBufferFlag::DEVICE_ADDRESSABLE |
+    if (desc.flags & (RenderBufferFlag::FORMATTED | RenderBufferFlag::DEVICE_ADDRESSABLE |
                       RenderBufferFlag::ACCELERATION_STRUCTURE |
                       RenderBufferFlag::ACCELERATION_STRUCTURE_INPUT |
                       RenderBufferFlag::ACCELERATION_STRUCTURE_SCRATCH |
                       RenderBufferFlag::SHADER_BINDING_TABLE)) {
         error = "Requested buffer flags include a feature not implemented by this D3D11 resource wrapper.";
         return;
+    }
+    if (desc.flags & (RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS)) {
+        if (desc.size % 4 != 0) {
+            error = "Raw byte-address buffers require a size divisible by four.";
+            return;
+        }
+        native.MiscFlags |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     }
 
     D3D11_SUBRESOURCE_DATA data = {};
@@ -526,6 +532,228 @@ D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
         return;
     }
     valid = true;
+}
+
+D3D11Sampler::D3D11Sampler(D3D11DeviceContext *context, const RenderSamplerDesc &src) {
+    if (!context || !context->isValid()) {
+        error = "Invalid D3D11 device for sampler creation.";
+        return;
+    }
+    auto address = [](RenderTextureAddressMode mode) {
+        switch (mode) {
+        case RenderTextureAddressMode::WRAP: return D3D11_TEXTURE_ADDRESS_WRAP;
+        case RenderTextureAddressMode::MIRROR: return D3D11_TEXTURE_ADDRESS_MIRROR;
+        case RenderTextureAddressMode::CLAMP: return D3D11_TEXTURE_ADDRESS_CLAMP;
+        case RenderTextureAddressMode::BORDER: return D3D11_TEXTURE_ADDRESS_BORDER;
+        case RenderTextureAddressMode::MIRROR_ONCE: return D3D11_TEXTURE_ADDRESS_MIRROR_ONCE;
+        default: return D3D11_TEXTURE_ADDRESS_CLAMP;
+        }
+    };
+    auto comparisonFunc = [](RenderComparisonFunction value) {
+        switch (value) {
+        case RenderComparisonFunction::NEVER: return D3D11_COMPARISON_NEVER;
+        case RenderComparisonFunction::LESS: return D3D11_COMPARISON_LESS;
+        case RenderComparisonFunction::EQUAL: return D3D11_COMPARISON_EQUAL;
+        case RenderComparisonFunction::LESS_EQUAL: return D3D11_COMPARISON_LESS_EQUAL;
+        case RenderComparisonFunction::GREATER: return D3D11_COMPARISON_GREATER;
+        case RenderComparisonFunction::NOT_EQUAL: return D3D11_COMPARISON_NOT_EQUAL;
+        case RenderComparisonFunction::GREATER_EQUAL: return D3D11_COMPARISON_GREATER_EQUAL;
+        case RenderComparisonFunction::ALWAYS: return D3D11_COMPARISON_ALWAYS;
+        default: return D3D11_COMPARISON_NEVER;
+        }
+    };
+    D3D11_SAMPLER_DESC desc = {};
+    if (src.anisotropyEnabled) {
+        desc.Filter = src.comparisonEnabled
+            ? D3D11_FILTER_COMPARISON_ANISOTROPIC : D3D11_FILTER_ANISOTROPIC;
+    } else {
+        const bool linearMin = src.minFilter == RenderFilter::LINEAR;
+        const bool linearMag = src.magFilter == RenderFilter::LINEAR;
+        const bool linearMip = src.mipmapMode == RenderMipmapMode::LINEAR;
+        if (src.comparisonEnabled) {
+            if (linearMin && linearMag && linearMip) desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;
+            else if (!linearMin && !linearMag && !linearMip) desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
+            else if (linearMin && linearMag) desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+            else if (!linearMin && !linearMag) desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_POINT_MIP_LINEAR;
+            else if (linearMin) desc.Filter = D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_POINT_MIP_LINEAR;
+            else desc.Filter = D3D11_FILTER_COMPARISON_MIN_POINT_MAG_LINEAR_MIP_POINT;
+        } else {
+            if (linearMin && linearMag && linearMip) desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            else if (!linearMin && !linearMag && !linearMip) desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+            else if (linearMin && linearMag) desc.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+            else if (!linearMin && !linearMag) desc.Filter = D3D11_FILTER_MIN_MAG_POINT_MIP_LINEAR;
+            else if (linearMin) desc.Filter = D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR;
+            else desc.Filter = D3D11_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT;
+        }
+    }
+    desc.AddressU = address(src.addressU);
+    desc.AddressV = address(src.addressV);
+    desc.AddressW = address(src.addressW);
+    desc.MipLODBias = src.mipLODBias;
+    desc.MaxAnisotropy = src.anisotropyEnabled ? std::max(1u, std::min(16u, src.maxAnisotropy)) : 1u;
+    desc.ComparisonFunc = comparisonFunc(src.comparisonFunc);
+    switch (src.borderColor) {
+    case RenderBorderColor::TRANSPARENT_BLACK: break;
+    case RenderBorderColor::OPAQUE_WHITE:
+        desc.BorderColor[0] = desc.BorderColor[1] = desc.BorderColor[2] = desc.BorderColor[3] = 1.0f;
+        break;
+    default:
+        desc.BorderColor[3] = 1.0f;
+        break;
+    }
+    desc.MinLOD = src.minLOD;
+    desc.MaxLOD = src.maxLOD;
+    const HRESULT hr = context->device->CreateSamplerState(&desc, &state);
+    if (FAILED(hr)) {
+        error = "ID3D11Device::CreateSamplerState failed.";
+        return;
+    }
+    valid = true;
+}
+
+D3D11DescriptorSet::D3D11DescriptorSet(const RenderDescriptorSetDesc &desc) {
+    if (desc.lastRangeIsBoundless ||
+        (desc.descriptorRangesCount && !desc.descriptorRanges)) {
+        error = "D3D11 descriptor sets require finite ranges and a valid range array.";
+        return;
+    }
+    for (uint32_t i = 0; i < desc.descriptorRangesCount; ++i) {
+        const auto &range = desc.descriptorRanges[i];
+        if (!range.count || range.type == RenderDescriptorRangeType::UNKNOWN ||
+            range.type == RenderDescriptorRangeType::STRUCTURED_BUFFER ||
+            range.type == RenderDescriptorRangeType::READ_WRITE_STRUCTURED_BUFFER ||
+            range.type == RenderDescriptorRangeType::FORMATTED_BUFFER ||
+            range.type == RenderDescriptorRangeType::READ_WRITE_FORMATTED_BUFFER ||
+            range.type == RenderDescriptorRangeType::READ_WRITE_BYTE_ADDRESS_BUFFER ||
+            range.type == RenderDescriptorRangeType::READ_WRITE_TEXTURE ||
+            range.type == RenderDescriptorRangeType::ACCELERATION_STRUCTURE) {
+            error = "Descriptor range type is not supported by D3D11.";
+            return;
+        }
+        ranges.push_back(range);
+        for (uint32_t j = 0; j < range.count; ++j) {
+            Entry entry;
+            entry.type = range.type;
+            entry.slot = range.binding + j;
+            if (range.type == RenderDescriptorRangeType::CONSTANT_BUFFER &&
+                entry.slot >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT) {
+                error = "Constant-buffer register exceeds D3D11 slot limits.";
+                return;
+            }
+            if ((range.type == RenderDescriptorRangeType::TEXTURE ||
+                 range.type == RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER) &&
+                entry.slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) {
+                error = "Shader-resource register exceeds D3D11 slot limits.";
+                return;
+            }
+            if (range.type == RenderDescriptorRangeType::SAMPLER &&
+                entry.slot >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) {
+                error = "Sampler register exceeds D3D11 slot limits.";
+                return;
+            }
+            entries.push_back(std::move(entry));
+        }
+    }
+    valid = true;
+}
+
+void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
+    uint64_t bufferSize, const RenderBufferStructuredView *structuredView,
+    const RenderBufferFormattedView *formattedView) {
+    if (!valid || index >= entries.size() || !buffer || structuredView || formattedView) {
+        error = "Invalid D3D11 descriptor buffer assignment.";
+        return;
+    }
+    auto *native = dynamic_cast<const D3D11Buffer *>(buffer);
+    if (!native || !native->valid) {
+        error = "Descriptor buffer belongs to another backend or is invalid.";
+        return;
+    }
+    Entry &entry = entries[index];
+    if (entry.type == RenderDescriptorRangeType::CONSTANT_BUFFER) {
+        if (!(native->desc.flags & RenderBufferFlag::CONSTANT)) {
+            error = "CONSTANT_BUFFER descriptor requires a constant buffer resource.";
+            return;
+        }
+        const uint64_t size = bufferSize ? bufferSize : native->desc.size;
+        if (!size || size > native->desc.size || size > 65536 || (size & 15)) {
+            error = "Constant-buffer descriptor size is invalid for D3D11.";
+            return;
+        }
+        entry.constantBuffer = native->resource;
+        return;
+    }
+    if (entry.type == RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER) {
+        const uint64_t size = bufferSize ? bufferSize : native->desc.size;
+        if (!(native->desc.flags & RenderBufferFlag::STORAGE) ||
+            !size || size > native->desc.size || (size & 3) || size / 4 > UINT_MAX) {
+            error = "BYTE_ADDRESS_BUFFER descriptor requires a raw storage buffer and valid size.";
+            return;
+        }
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.Format = DXGI_FORMAT_R32_TYPELESS;
+        view.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+        view.BufferEx.FirstElement = 0;
+        view.BufferEx.NumElements = static_cast<UINT>(size / 4);
+        view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+        const HRESULT hr = native->context->device->CreateShaderResourceView(
+            native->resource.Get(), &view, &entry.shaderResource);
+        if (FAILED(hr)) error = "CreateShaderResourceView failed for raw buffer.";
+        return;
+    }
+    error = "setBuffer used with a descriptor range that is not a buffer type.";
+}
+
+void D3D11DescriptorSet::setTexture(uint32_t index, const RenderTexture *texture,
+    RenderTextureLayout, const RenderTextureView *textureView) {
+    if (!valid || index >= entries.size() || !texture ||
+        entries[index].type != RenderDescriptorRangeType::TEXTURE) {
+        error = "Invalid D3D11 texture descriptor assignment.";
+        return;
+    }
+    auto *native = dynamic_cast<const D3D11Texture *>(texture);
+    if (!native || !native->valid) {
+        error = "Descriptor texture belongs to another backend or is invalid.";
+        return;
+    }
+    if (textureView) {
+        auto *view = dynamic_cast<const D3D11TextureView *>(textureView);
+        if (!view || !view->valid || !view->srv) {
+            error = "Texture descriptor requires a valid D3D11 SRV view.";
+            return;
+        }
+        entries[index].shaderResource = view->srv;
+    } else {
+        RenderTextureViewDesc viewDesc;
+        viewDesc.format = native->desc.format;
+        viewDesc.dimension = RenderTextureDimensionToView(native->desc.dimension);
+        auto view = native->createTextureView(viewDesc);
+        auto *nativeView = dynamic_cast<D3D11TextureView *>(view.get());
+        if (!nativeView || !nativeView->valid || !nativeView->srv) {
+            error = "Failed to create a default D3D11 SRV for texture descriptor.";
+            return;
+        }
+        entries[index].shaderResource = nativeView->srv;
+    }
+}
+
+void D3D11DescriptorSet::setSampler(uint32_t index, const RenderSampler *sampler) {
+    if (!valid || index >= entries.size() ||
+        entries[index].type != RenderDescriptorRangeType::SAMPLER || !sampler) {
+        error = "Invalid D3D11 sampler descriptor assignment.";
+        return;
+    }
+    auto *native = dynamic_cast<const D3D11Sampler *>(sampler);
+    if (!native || !native->valid) {
+        error = "Descriptor sampler belongs to another backend or is invalid.";
+        return;
+    }
+    entries[index].sampler = native->state;
+}
+
+void D3D11DescriptorSet::setAccelerationStructure(uint32_t,
+    const RenderAccelerationStructure *) {
+    error = "D3D11 does not support acceleration-structure descriptors.";
 }
 
 D3D11Shader::D3D11Shader(const void *data, uint64_t size,
