@@ -841,7 +841,7 @@ D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const 
         for (uint32_t j = 0; j < effectiveCount; ++j) {
             Entry entry;
             entry.type = range.type;
-            entry.slot = range.binding + j;
+            entry.slot = range.binding + (isBoundlessRange ? (j % 16u) : j);
             if (range.type == RenderDescriptorRangeType::CONSTANT_BUFFER &&
                 entry.slot >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT) {
                 error = "Constant-buffer register exceeds D3D11 slot limits.";
