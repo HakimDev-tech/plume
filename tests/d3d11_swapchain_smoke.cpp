@@ -139,51 +139,85 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
 static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
     auto copyQueue = device->createCommandQueue(RenderCommandListType::COPY);
     auto upload = device->createBuffer(RenderBufferDesc::UploadBuffer(256));
-    auto destination = device->createBuffer(RenderBufferDesc::DefaultBuffer(256));
-    auto readback = device->createBuffer(RenderBufferDesc::ReadbackBuffer(256));
+    auto destinationA = device->createBuffer(RenderBufferDesc::DefaultBuffer(256));
+    auto destinationB = device->createBuffer(RenderBufferDesc::DefaultBuffer(256));
+    auto readbackA = device->createBuffer(RenderBufferDesc::ReadbackBuffer(256));
+    auto readbackB = device->createBuffer(RenderBufferDesc::ReadbackBuffer(256));
     auto sourceTexture = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
     auto destinationTexture = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
-    if (!copyQueue || !upload || !destination || !readback ||
-        !sourceTexture || !destinationTexture) return false;
+    if (!copyQueue || !upload || !destinationA || !destinationB ||
+        !readbackA || !readbackB || !sourceTexture || !destinationTexture)
+        return false;
 
     auto *bytes = static_cast<uint8_t *>(upload->map());
     if (!bytes) return false;
     for (uint32_t i = 0; i < 256; ++i) bytes[i] = static_cast<uint8_t>(i);
     upload->unmap();
 
-    auto commands = copyQueue->createCommandList();
-    if (!commands) return false;
-    commands->begin();
-    commands->copyBuffer(destination.get(), upload.get());
-    commands->copyBufferRegion(destination->at(64), upload->at(0), 64);
-    commands->copyTexture(destinationTexture.get(), sourceTexture.get());
-    commands->copyBuffer(readback.get(), destination.get());
-    commands->end();
+    auto commandsA = copyQueue->createCommandList();
+    if (!commandsA) return false;
+    commandsA->begin();
+    commandsA->copyBuffer(destinationA.get(), upload.get());
+    commandsA->copyBufferRegion(destinationA->at(64), upload->at(0), 64);
+    commandsA->copyTexture(destinationTexture.get(), sourceTexture.get());
+    commandsA->copyBuffer(readbackA.get(), destinationA.get());
+    commandsA->end();
 
-    auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
-    if (!native || !native->isExecutable()) {
+    // Reuse the same upload buffer before submitting list A. The deferred
+    // context must retain A's WRITE_DISCARD version independently of B.
+    bytes = static_cast<uint8_t *>(upload->map());
+    if (!bytes) return false;
+    for (uint32_t i = 0; i < 256; ++i) bytes[i] = static_cast<uint8_t>(255 - i);
+    upload->unmap();
+
+    auto commandsB = copyQueue->createCommandList();
+    if (!commandsB) return false;
+    commandsB->begin();
+    commandsB->copyBuffer(destinationB.get(), upload.get());
+    commandsB->copyBuffer(readbackB.get(), destinationB.get());
+    commandsB->end();
+
+    auto *nativeA = dynamic_cast<D3D11CommandList *>(commandsA.get());
+    auto *nativeB = dynamic_cast<D3D11CommandList *>(commandsB.get());
+    if (!nativeA || !nativeA->isExecutable() ||
+        !nativeB || !nativeB->isExecutable()) {
         std::fprintf(stderr, "Copy queue smoke: %s\\n",
-            native ? native->getError().c_str() : "command-list type mismatch");
+            !nativeA ? "command-list A type mismatch" :
+            !nativeA->isExecutable() ? nativeA->getError().c_str() :
+            !nativeB ? "command-list B type mismatch" : nativeB->getError().c_str());
         return false;
     }
-    const RenderCommandList *list = commands.get();
-    copyQueue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
+
+    const RenderCommandList *lists[] = { commandsA.get(), commandsB.get() };
+    copyQueue->executeCommandLists(lists, 2, nullptr, 0, nullptr, 0, fence);
     copyQueue->waitForCommandFence(fence);
-    auto *copied = static_cast<const uint8_t *>(readback->map());
-    if (!copied) return false;
-    bool dataMatches = true;
+
+    auto *copiedA = static_cast<const uint8_t *>(readbackA->map());
+    if (!copiedA) return false;
+    bool dataMatchesA = true;
     for (uint32_t i = 0; i < 256; ++i) {
-        const uint8_t expected = static_cast<uint8_t>(i < 64 ? i :
-            (i < 128 ? i - 64 : i));
-        if (copied[i] != expected) {
-            dataMatches = false;
+        const uint8_t expected = static_cast<uint8_t>(
+            i < 64 ? i : (i < 128 ? i - 64 : i));
+        if (copiedA[i] != expected) {
+            dataMatchesA = false;
             break;
         }
     }
-    readback->unmap();
-    return dataMatches;
+    readbackA->unmap();
+
+    auto *copiedB = static_cast<const uint8_t *>(readbackB->map());
+    if (!copiedB) return false;
+    bool dataMatchesB = true;
+    for (uint32_t i = 0; i < 256; ++i) {
+        if (copiedB[i] != static_cast<uint8_t>(255 - i)) {
+            dataMatchesB = false;
+            break;
+        }
+    }
+    readbackB->unmap();
+    return dataMatchesA && dataMatchesB;
 }
 
 int main() {
