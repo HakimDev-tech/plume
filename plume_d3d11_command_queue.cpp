@@ -145,8 +145,9 @@ void D3D11CommandList::end() {
     if (!valid) return;
 
     // UploadAllocator in UnleashedRecomp intentionally keeps upload buffers
-    // persistently mapped. Flush their CPU mirrors only after recording is
-    // complete and before the native command list can be submitted.
+    // persistently mapped in its CPU mirror. Map the native dynamic resources
+    // on this deferred context so WRITE_DISCARD versions are captured by this
+    // command list instead of racing through the shared immediate context.
     for (const UploadBufferUse &use : uploadBuffers) {
         if (!use.buffer ||
             (use.flushPrimary && !use.buffer->flushUploadData(deferredContext.Get()))) {
