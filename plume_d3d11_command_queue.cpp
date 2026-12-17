@@ -362,8 +362,11 @@ void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
     DXGI_FORMAT format = view->format == RenderFormat::R16_UINT ? DXGI_FORMAT_R16_UINT :
                          view->format == RenderFormat::R32_UINT ? DXGI_FORMAT_R32_UINT :
                          DXGI_FORMAT_UNKNOWN;
-    if (!buffer || !buffer->valid || format == DXGI_FORMAT_UNKNOWN ||
-        view->buffer.offset > UINT32_MAX || view->size > buffer->desc.size - std::min<uint64_t>(buffer->desc.size, view->buffer.offset)) {
+    const UINT indexAlignment = view->format == RenderFormat::R16_UINT ? 2u : 4u;
+    if (!buffer || !buffer->valid || format == DXGI_FORMAT_UNKNOWN || !view->size ||
+        view->buffer.offset > UINT32_MAX || (view->buffer.offset % indexAlignment) ||
+        view->buffer.offset > buffer->desc.size ||
+        view->size > buffer->desc.size - view->buffer.offset) {
         reject("setIndexBuffer requires a valid buffer, supported index format and in-bounds range");
         return;
     }
@@ -374,7 +377,11 @@ void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
 void D3D11CommandList::setVertexBuffers(uint32_t startSlot,
     const RenderVertexBufferView *views, uint32_t viewCount, const RenderInputSlot *inputSlots) {
     if (!recording || !valid || !deferredContext ||
-        (viewCount && (!views || !inputSlots))) { reject("setVertexBuffers invalid arguments/state"); return; }
+        (viewCount && (!views || !inputSlots)) ||
+        startSlot > D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT ||
+        viewCount > D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT - startSlot) {
+        reject("setVertexBuffers invalid arguments or IA slot range"); return;
+    }
     if (!viewCount) return;
     std::vector<ID3D11Buffer *> buffers(viewCount, nullptr);
     std::vector<UINT> strides(viewCount, 0), offsets(viewCount, 0);
@@ -470,6 +477,10 @@ void D3D11CommandList::clearDepthStencil(bool clearDepth, bool clearStencil,
     if (!recording || !valid || !deferredContext || !activeFramebuffer ||
         !activeFramebuffer->depthView || (rectCount && !rects)) {
         reject("clearDepthStencil requires an active depth framebuffer and valid rectangles");
+        return;
+    }
+    if (activeFramebuffer->depthReadOnly) {
+        reject("cannot clear a read-only depth/stencil attachment");
         return;
     }
     if (rectCount) {
