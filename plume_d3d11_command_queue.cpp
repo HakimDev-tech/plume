@@ -85,8 +85,27 @@ D3D11CommandList::D3D11CommandList(D3D11CommandQueue *commandQueue)
 void D3D11CommandList::trackUploadBuffer(const D3D11Buffer *buffer) {
     if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return;
     auto *mutableBuffer = const_cast<D3D11Buffer *>(buffer);
-    if (std::find(uploadBuffers.begin(), uploadBuffers.end(), mutableBuffer) ==
-        uploadBuffers.end()) uploadBuffers.push_back(mutableBuffer);
+    auto it = std::find_if(uploadBuffers.begin(), uploadBuffers.end(),
+        [&](const UploadBufferUse &use) { return use.buffer == mutableBuffer; });
+    if (it == uploadBuffers.end()) {
+        uploadBuffers.push_back({ mutableBuffer, true, {} });
+    } else {
+        it->flushPrimary = true;
+    }
+}
+
+void D3D11CommandList::trackConstantPage(
+    const D3D11Buffer *buffer, uint32_t pageIndex) {
+    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return;
+    auto *mutableBuffer = const_cast<D3D11Buffer *>(buffer);
+    auto it = std::find_if(uploadBuffers.begin(), uploadBuffers.end(),
+        [&](const UploadBufferUse &use) { return use.buffer == mutableBuffer; });
+    if (it == uploadBuffers.end()) {
+        uploadBuffers.push_back({ mutableBuffer, false, { pageIndex } });
+    } else if (std::find(it->constantPages.begin(), it->constantPages.end(),
+                         pageIndex) == it->constantPages.end()) {
+        it->constantPages.push_back(pageIndex);
+    }
 }
 
 void D3D11CommandList::reject(const std::string &operation) noexcept {
@@ -128,10 +147,17 @@ void D3D11CommandList::end() {
     // UploadAllocator in UnleashedRecomp intentionally keeps upload buffers
     // persistently mapped. Flush their CPU mirrors only after recording is
     // complete and before the native command list can be submitted.
-    for (D3D11Buffer *buffer : uploadBuffers) {
-        if (!buffer || !buffer->flushUploadData()) {
-            reject("flushing a persistently mapped D3D11 upload buffer failed");
+    for (const UploadBufferUse &use : uploadBuffers) {
+        if (!use.buffer ||
+            (use.flushPrimary && !use.buffer->flushUploadData())) {
+            reject("flushing a persistently mapped D3D11 vertex/index/copy upload buffer failed");
             return;
+        }
+        for (uint32_t page : use.constantPages) {
+            if (!use.buffer->flushConstantPage(page)) {
+                reject("flushing a persistently mapped D3D11 constant-buffer page failed");
+                return;
+            }
         }
     }
 
@@ -388,6 +414,7 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
         const UINT slot = entry.slot;
         switch (entry.type) {
         case RenderDescriptorRangeType::CONSTANT_BUFFER: {
+            trackConstantPage(entry.sourceBuffer, 0);
             ID3D11Buffer *buffer = entry.constantBuffer.Get();
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
             deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
@@ -473,7 +500,6 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         boundGraphicsDescriptorSets[0]->boundless &&
         boundGraphicsDescriptorSets[3]->boundless &&
         buffer->desc.heapType == RenderHeapType::UPLOAD &&
-        !buffer->uploadMapped &&
         reference.offset <= buffer->uploadData.size() &&
         sizeof(SharedConstantsLayout) <= buffer->uploadData.size() - reference.offset) {
         SharedConstantsLayout constants = {};
@@ -555,17 +581,20 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         return;
     }
 
-    trackUploadBuffer(buffer);
-    const UINT firstConstant = static_cast<UINT>(reference.offset / 16u);
-    const UINT numConstants = static_cast<UINT>((buffer->desc.size - reference.offset) / 16u);
-    if (!numConstants || numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
-        reject("root CBV range exceeds D3D11 limits");
+    UINT firstConstant = 0;
+    UINT numConstants = 0;
+    uint32_t constantPage = 0;
+    ID3D11Buffer *nativeBuffer = buffer->getConstantPage(
+        reference.offset, firstConstant, numConstants, constantPage);
+    if (!nativeBuffer || !numConstants ||
+        numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
+        reject("root CBV offset does not resolve to a valid D3D11 64-KiB constant page");
         return;
     }
+    trackConstantPage(buffer, constantPage);
 
     Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
     deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
-    ID3D11Buffer *nativeBuffer = buffer->resource.Get();
     if (context1) {
         const UINT first = firstConstant;
         const UINT count = numConstants;
@@ -573,8 +602,8 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         context1->GSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
         context1->PSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
     } else {
-        if (reference.offset != 0 || buffer->desc.size > 65536u) {
-            reject("D3D11.0 fallback supports only offset-zero constant buffers up to 64 KiB");
+        if (firstConstant != 0 || numConstants * 16u > 65536u) {
+            reject("D3D11.0 fallback supports only offset-zero ranges within a 64-KiB constant page");
             return;
         }
         deferredContext->VSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
@@ -838,11 +867,11 @@ void D3D11CommandList::copyTextureRegion(
         auto *src = dynamic_cast<const D3D11Buffer *>(srcLocation.buffer);
         const auto &footprint = srcLocation.placedFootprint;
         if (!src || src->context != queue->deviceContext || !src->valid ||
-            src->desc.heapType != RenderHeapType::UPLOAD || src->uploadMapped ||
+            src->desc.heapType != RenderHeapType::UPLOAD ||
             srcLocation.placedFootprint.format != dst->desc.format ||
             !footprint.width || !footprint.height || !footprint.depth ||
             !footprint.rowWidth || footprint.rowWidth < footprint.width) {
-            reject("copyTextureRegion placed footprint requires a compatible unmapped D3D11 upload buffer");
+            reject("copyTextureRegion placed footprint requires a compatible D3D11 upload buffer");
             return;
         }
 
