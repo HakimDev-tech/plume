@@ -72,7 +72,7 @@ struct D3D11CommandList final : RenderCommandList {
     void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
 
 private:
-    void reject(const char *operation) noexcept;
+    void reject(const std::string &operation) noexcept;
 };
 
 struct D3D11CommandQueue final : RenderCommandQueue {
