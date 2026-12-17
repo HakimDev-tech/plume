@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <set>
 #include <tuple>
+#include <d3dcompiler.h>
 
 namespace plume {
 namespace {
@@ -262,6 +263,29 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
         (desc.pixelShader && (!ps || !ps->valid))) {
         error = "Graphics pipeline shader stages must contain valid DXBC bytecode.";
         return;
+    }
+
+    // Movie rendering uses a compact SharedConstants layout with five
+    // texture indices at byte 0 and five sampler indices at byte 64.
+    // Detect it from DXBC reflection so the command list can remap those
+    // descriptor tables without guessing from buffer contents.
+    if (ps) {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> reflection;
+        if (SUCCEEDED(D3DReflect(ps->bytecode.data(), ps->bytecode.size(),
+                IID_ID3D11ShaderReflection,
+                reinterpret_cast<void **>(reflection.GetAddressOf()))) && reflection) {
+            auto *shared = reflection->GetConstantBufferByName("SharedConstants");
+            if (shared) {
+                auto *textureIndex = shared->GetVariableByName("Tex0_ResourceDescriptorIndex");
+                auto *samplerIndex = shared->GetVariableByName("Tex0_SamplerDescriptorIndex");
+                D3D11_SHADER_VARIABLE_DESC textureDesc = {};
+                D3D11_SHADER_VARIABLE_DESC samplerDesc = {};
+                usesMovieDescriptorLayout =
+                    textureIndex && samplerIndex &&
+                    SUCCEEDED(textureIndex->GetDesc(&textureDesc)) &&
+                    SUCCEEDED(samplerIndex->GetDesc(&samplerDesc));
+            }
+        }
     }
 
     HRESULT hr = context->device->CreateVertexShader(
