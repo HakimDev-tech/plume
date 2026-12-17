@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <iterator>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -916,8 +918,51 @@ void D3D11CommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
     activeFramebuffer = native;
 }
 
-void D3D11CommandList::setDepthBias(float, float, float) {
-    reject("setDepthBias requires a dynamic-rasterizer-state implementation");
+void D3D11CommandList::setDepthBias(
+    float depthBias, float depthBiasClamp, float slopeScaledDepthBias) {
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipeline ||
+        !activeGraphicsPipeline->dynamicDepthBiasEnabled) {
+        reject("setDepthBias requires an active pipeline with dynamic depth bias enabled");
+        return;
+    }
+    if (!std::isfinite(depthBias) || !std::isfinite(depthBiasClamp) ||
+        !std::isfinite(slopeScaledDepthBias)) {
+        reject("setDepthBias received a non-finite value");
+        return;
+    }
+
+    // D3D11 stores DepthBias as an integer, unlike the floating-point API
+    // value. Round to the nearest representable integer depth-bias unit.
+    const double roundedBias = std::round(static_cast<double>(depthBias));
+    if (roundedBias < static_cast<double>(std::numeric_limits<INT>::min()) ||
+        roundedBias > static_cast<double>(std::numeric_limits<INT>::max())) {
+        reject("setDepthBias value exceeds the D3D11 integer depth-bias range");
+        return;
+    }
+    const INT integerBias = static_cast<INT>(roundedBias);
+    const auto key = std::make_tuple(
+        integerBias, depthBiasClamp, slopeScaledDepthBias);
+
+    const D3D11GraphicsPipeline *pipeline = activeGraphicsPipeline;
+    std::lock_guard<std::mutex> lock(pipeline->rasterizerStateMutex);
+    auto state = pipeline->dynamicRasterizerStates.find(key);
+    if (state == pipeline->dynamicRasterizerStates.end()) {
+        D3D11_RASTERIZER_DESC desc = pipeline->rasterizerDesc;
+        desc.DepthBias = integerBias;
+        desc.DepthBiasClamp = depthBiasClamp;
+        desc.SlopeScaledDepthBias = slopeScaledDepthBias;
+        Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizer;
+        const HRESULT hr = queue->deviceContext->device->CreateRasterizerState(
+            &desc, &rasterizer);
+        if (FAILED(hr)) {
+            reject("creating a dynamic D3D11 rasterizer state failed (HRESULT=" +
+                std::to_string(static_cast<unsigned long>(hr)) + ")");
+            return;
+        }
+        state = pipeline->dynamicRasterizerStates.emplace(
+            key, std::move(rasterizer)).first;
+    }
+    deferredContext->RSSetState(state->second.Get());
 }
 
 void D3D11CommandList::clearColor(uint32_t attachment, RenderColor color,
