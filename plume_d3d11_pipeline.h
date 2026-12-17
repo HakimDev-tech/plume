@@ -32,8 +32,8 @@ struct D3D11GraphicsPipeline final : RenderPipeline {
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;
     D3D11_RASTERIZER_DESC rasterizerDesc = {};
     bool dynamicDepthBiasEnabled = false;
-    std::mutex rasterizerStateMutex;
-    std::map<std::tuple<INT, float, float>,
+    mutable std::mutex rasterizerStateMutex;
+    mutable std::map<std::tuple<INT, float, float>,
         Microsoft::WRL::ComPtr<ID3D11RasterizerState>> dynamicRasterizerStates;
     Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthStencilState;
