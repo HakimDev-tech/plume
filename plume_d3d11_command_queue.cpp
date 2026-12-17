@@ -102,6 +102,9 @@ void D3D11CommandList::begin() {
     activeFramebuffer = nullptr;
     graphicsPushConstantBuffers.clear();
     graphicsPushConstantData.clear();
+    std::fill(std::begin(boundGraphicsDescriptorSets),
+              std::end(boundGraphicsDescriptorSets), nullptr);
+    remappedSharedConstantBuffers.clear();
     recording = true;
     executable = false;
     error.clear();
@@ -304,6 +307,16 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
             return;
         }
     }
+    if (native->boundless) {
+        if (setIndex >= std::size(boundGraphicsDescriptorSets)) {
+            reject("boundless descriptor set index exceeds the D3D11 remapping table");
+            return;
+        }
+        boundGraphicsDescriptorSets[setIndex] = native;
+        return;
+    }
+    if (setIndex < std::size(boundGraphicsDescriptorSets))
+        boundGraphicsDescriptorSets[setIndex] = native;
     for (const auto &entry : native->entries) {
         if (!entry.assigned) {
             reject("descriptor set contains an uninitialized descriptor");
