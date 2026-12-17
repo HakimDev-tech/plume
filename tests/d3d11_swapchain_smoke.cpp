@@ -136,13 +136,13 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     // Copy shaders: one logical texture index in push constants.
     const uint32_t copyTextureIndex = logicalTextureIndex;
     commands->setGraphicsPipelineLayout(mainLayout.get());
-    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
 
     // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
     const uint32_t imguiTextureIndex = 0x80000000u | logicalTextureIndex;
     commands->setGraphicsPipelineLayout(uiLayout.get());
-    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
     commands->setGraphicsPushConstants(0, &imguiTextureIndex, 36, sizeof(imguiTextureIndex));
 
