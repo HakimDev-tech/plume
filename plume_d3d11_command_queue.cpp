@@ -523,8 +523,27 @@ void D3D11CommandList::resolveTextureRegion(const RenderTexture *, uint32_t, uin
 void D3D11CommandList::buildBottomLevelAS(const RenderAccelerationStructure *, RenderBufferReference, const RenderBottomLevelASBuildInfo &) { reject("buildBottomLevelAS"); }
 void D3D11CommandList::buildTopLevelAS(const RenderAccelerationStructure *, RenderBufferReference, RenderBufferReference, const RenderTopLevelASBuildInfo &) { reject("buildTopLevelAS"); }
 void D3D11CommandList::discardTexture(const RenderTexture *) { reject("discardTexture (D3D12-only operation)"); }
-void D3D11CommandList::resetQueryPool(const RenderQueryPool *, uint32_t, uint32_t) { reject("resetQueryPool"); }
-void D3D11CommandList::writeTimestamp(const RenderQueryPool *, uint32_t) { reject("writeTimestamp"); }
+void D3D11CommandList::resetQueryPool(
+    const RenderQueryPool *queryPool, uint32_t first, uint32_t count) {
+    auto *native = const_cast<D3D11TimestampQueryPool *>(
+        dynamic_cast<const D3D11TimestampQueryPool *>(queryPool));
+    if (!recording || !valid || !deferredContext || !native ||
+        native->deviceContext != queue->deviceContext ||
+        !native->beginRange(deferredContext.Get(), first, count)) {
+        reject("resetQueryPool requires a valid timestamp pool, range and recording context");
+    }
+}
+
+void D3D11CommandList::writeTimestamp(
+    const RenderQueryPool *queryPool, uint32_t queryIndex) {
+    auto *native = const_cast<D3D11TimestampQueryPool *>(
+        dynamic_cast<const D3D11TimestampQueryPool *>(queryPool));
+    if (!recording || !valid || !deferredContext || !native ||
+        native->deviceContext != queue->deviceContext ||
+        !native->writeTimestamp(deferredContext.Get(), queryIndex)) {
+        reject("writeTimestamp requires an active range in a compatible timestamp pool");
+    }
+}
 
 D3D11CommandQueue::D3D11CommandQueue(
     D3D11DeviceContext *context, RenderCommandListType commandListType)
