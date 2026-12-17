@@ -810,15 +810,22 @@ D3D11Sampler::D3D11Sampler(D3D11DeviceContext *deviceContext, const RenderSample
 D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const RenderDescriptorSetDesc &desc)
     : context(deviceContext) {
     if (!context || !context->isValid()) { error = "Invalid D3D11 device for descriptor set."; return; }
-    if (desc.lastRangeIsBoundless ||
-        (desc.descriptorRangesCount && !desc.descriptorRanges)) {
-        error = "D3D11 descriptor sets require finite ranges and a valid range array.";
+    if ((desc.descriptorRangesCount && !desc.descriptorRanges) ||
+        (desc.lastRangeIsBoundless &&
+         (!desc.descriptorRangesCount || !desc.boundlessRangeSize))) {
+        error = "Invalid D3D11 descriptor-set range array or boundless range size.";
         return;
     }
+    boundless = desc.lastRangeIsBoundless;
+    boundlessRangeSize = desc.lastRangeIsBoundless ? desc.boundlessRangeSize : 0;
     for (uint32_t i = 0; i < desc.descriptorRangesCount; ++i) {
         const auto &range = desc.descriptorRanges[i];
-        if (!range.count || range.immutableSampler ||
-            range.binding > UINT_MAX - range.count ||
+        const bool isBoundlessRange = desc.lastRangeIsBoundless &&
+            i == desc.descriptorRangesCount - 1;
+        const uint32_t effectiveCount = isBoundlessRange
+            ? desc.boundlessRangeSize : range.count;
+        if (!effectiveCount || range.immutableSampler ||
+            range.binding > UINT_MAX - (isBoundlessRange ? 16u : effectiveCount) ||
             range.type == RenderDescriptorRangeType::UNKNOWN ||
             range.type == RenderDescriptorRangeType::STRUCTURED_BUFFER ||
             range.type == RenderDescriptorRangeType::READ_WRITE_STRUCTURED_BUFFER ||
@@ -831,7 +838,7 @@ D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const 
             return;
         }
         ranges.push_back(range);
-        for (uint32_t j = 0; j < range.count; ++j) {
+        for (uint32_t j = 0; j < effectiveCount; ++j) {
             Entry entry;
             entry.type = range.type;
             entry.slot = range.binding + j;
@@ -840,13 +847,14 @@ D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const 
                 error = "Constant-buffer register exceeds D3D11 slot limits.";
                 return;
             }
-            if ((range.type == RenderDescriptorRangeType::TEXTURE ||
+            if (!isBoundlessRange &&
+                (range.type == RenderDescriptorRangeType::TEXTURE ||
                  range.type == RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER) &&
                 entry.slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) {
                 error = "Shader-resource register exceeds D3D11 slot limits.";
                 return;
             }
-            if (range.type == RenderDescriptorRangeType::SAMPLER &&
+            if (!isBoundlessRange && range.type == RenderDescriptorRangeType::SAMPLER &&
                 entry.slot >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) {
                 error = "Sampler register exceeds D3D11 slot limits.";
                 return;
