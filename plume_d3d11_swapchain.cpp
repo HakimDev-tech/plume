@@ -155,3 +155,180 @@ bool D3D11NativeSwapChain::isValid() const noexcept {
 }
 
 } // namespace plume
+
+
+namespace {
+
+DXGI_FORMAT swapChainFormat(RenderFormat format) {
+    switch (format) {
+    case RenderFormat::R8G8B8A8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case RenderFormat::B8G8R8A8_UNORM: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case RenderFormat::UNKNOWN: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
+} // namespace
+
+D3D11RenderSwapChain::D3D11RenderSwapChain(
+    D3D11DeviceContext *deviceContext, const RenderSwapChainDesc &desc)
+    : context(deviceContext), renderWindow(desc.renderWindow), renderFormat(desc.format) {
+    if (!context || !context->isValid() || !renderWindow) {
+        error = "D3D11 RenderSwapChain requires a valid device and HWND.";
+        return;
+    }
+
+    const DXGI_FORMAT format = swapChainFormat(renderFormat);
+    if (format == DXGI_FORMAT_UNKNOWN) {
+        error = "Requested RenderSwapChain format is not supported by D3D11.";
+        return;
+    }
+    if (renderFormat == RenderFormat::UNKNOWN)
+        renderFormat = RenderFormat::B8G8R8A8_UNORM;
+
+    const UINT bufferCount = desc.textureCount == 0 ? 2U : desc.textureCount;
+    if (bufferCount < 2 || bufferCount > 4) {
+        error = "D3D11 RenderSwapChain requires between two and four backbuffers.";
+        return;
+    }
+    if (!completion.create(context->device.Get())) {
+        error = "Failed to create D3D11 swapchain completion query.";
+        return;
+    }
+    if (!native.create(*context, renderWindow, bufferCount, format, true)) {
+        error = "Failed to create native DXGI swapchain.";
+        return;
+    }
+    if (!rebuildBackbufferTextures()) {
+        native.releaseBackBuffers();
+        error = "Failed to expose DXGI backbuffers as Plume textures.";
+        return;
+    }
+    valid = true;
+}
+
+bool D3D11RenderSwapChain::rebuildBackbufferTextures() {
+    if (!context || native.backBuffers.empty()) return false;
+    textures.clear();
+    textures.reserve(native.backBuffers.size());
+    for (const auto &backbuffer : native.backBuffers) {
+        if (!backbuffer.texture) {
+            textures.clear();
+            return false;
+        }
+        auto texture = std::make_unique<D3D11Texture>(
+            context, backbuffer.texture.Get(), renderFormat);
+        if (!texture->valid) {
+            error = texture->error;
+            textures.clear();
+            return false;
+        }
+        textures.emplace_back(std::move(texture));
+    }
+    return true;
+}
+
+bool D3D11RenderSwapChain::present(
+    uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores,
+    uint32_t waitSemaphoreCount) {
+    if (!valid || textureIndex >= textures.size() ||
+        textureIndex != native.getCurrentBufferIndex() ||
+        (waitSemaphoreCount && !waitSemaphores)) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < waitSemaphoreCount; ++i) {
+        auto *sync = dynamic_cast<D3D11EventSync *>(waitSemaphores[i]);
+        if (!sync || !sync->wait(context->immediateContext.Get()))
+            return false;
+    }
+    return native.present();
+}
+
+void D3D11RenderSwapChain::wait() {
+    if (!valid || !context || !context->immediateContext) return;
+    D3D11EventSync fence;
+    if (fence.create(context->device.Get()) &&
+        fence.signal(context->immediateContext.Get())) {
+        fence.wait(context->immediateContext.Get());
+    }
+}
+
+bool D3D11RenderSwapChain::resize() {
+    if (!valid || !context) return false;
+    RECT rect = {};
+    if (!GetClientRect(native.window, &rect)) return false;
+    const UINT width = static_cast<UINT>(std::max<LONG>(0, rect.right - rect.left));
+    const UINT height = static_cast<UINT>(std::max<LONG>(0, rect.bottom - rect.top));
+    if (!width || !height) return false;
+
+    wait();
+    textures.clear();
+    if (!native.resize(width, height) || !rebuildBackbufferTextures()) {
+        valid = false;
+        error = "DXGI swapchain resize or backbuffer recreation failed.";
+        return false;
+    }
+    return true;
+}
+
+bool D3D11RenderSwapChain::needsResize() const {
+    if (!valid || !native.swapChain || !native.window) return false;
+    RECT rect = {};
+    if (!GetClientRect(native.window, &rect)) return false;
+    const UINT width = static_cast<UINT>(std::max<LONG>(0, rect.right - rect.left));
+    const UINT height = static_cast<UINT>(std::max<LONG>(0, rect.bottom - rect.top));
+    return width != native.getWidth() || height != native.getHeight();
+}
+
+void D3D11RenderSwapChain::setVsyncEnabled(bool enabled) {
+    native.setVsyncEnabled(enabled);
+}
+
+bool D3D11RenderSwapChain::isVsyncEnabled() const {
+    return native.isVsyncEnabled();
+}
+
+uint32_t D3D11RenderSwapChain::getWidth() const {
+    return native.getWidth();
+}
+
+uint32_t D3D11RenderSwapChain::getHeight() const {
+    return native.getHeight();
+}
+
+RenderTexture *D3D11RenderSwapChain::getTexture(uint32_t textureIndex) {
+    return textureIndex < textures.size() ? textures[textureIndex].get() : nullptr;
+}
+
+uint32_t D3D11RenderSwapChain::getTextureCount() const {
+    return static_cast<uint32_t>(textures.size());
+}
+
+bool D3D11RenderSwapChain::acquireTexture(
+    RenderCommandSemaphore *signalSemaphore, uint32_t *textureIndex) {
+    if (!valid || !textureIndex || textures.empty()) return false;
+    if (needsResize() && !resize()) return false;
+
+    const UINT index = native.getCurrentBufferIndex();
+    if (index >= textures.size()) return false;
+
+    if (signalSemaphore) {
+        auto *sync = dynamic_cast<D3D11EventSync *>(signalSemaphore);
+        if (!sync) return false;
+        if (sync->isSubmitted() && !sync->wait(context->immediateContext.Get()))
+            return false;
+        if (!sync->signal(context->immediateContext.Get())) return false;
+    }
+
+    *textureIndex = index;
+    return true;
+}
+
+RenderWindow D3D11RenderSwapChain::getWindow() const {
+    return renderWindow;
+}
+
+bool D3D11RenderSwapChain::isEmpty() const {
+    return !valid || textures.empty() || !getWidth() || !getHeight();
+}
