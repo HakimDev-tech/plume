@@ -41,6 +41,7 @@ struct D3D11Texture final : RenderTexture {
     std::string error;
 
     D3D11Texture(D3D11DeviceContext *context, const RenderTextureDesc &desc);
+    D3D11Texture(D3D11DeviceContext *context, ID3D11Texture2D *externalTexture, RenderFormat format);
     std::unique_ptr<RenderTextureView> createTextureView(const RenderTextureViewDesc &desc) const override;
     void setName(const std::string &name) override;
 };
