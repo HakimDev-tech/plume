@@ -390,6 +390,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setDepthBias(1.0f, 0.0f, 0.0f);
     commands->setDepthBias(1.0f, 0.0f, 0.0f); // Cached state reuse.
     commands->setViewports(RenderViewport(0.0f, 0.0f, 4.0f, 4.0f));
+    commands->setScissors(RenderRect(0, 0, 2, 2));
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
     commands->drawInstanced(3, 1, 0, 0);
 
@@ -429,20 +430,25 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         D3D11_MAPPED_SUBRESOURCE mapped = {};
         if (FAILED(nativeDevice->context.immediateContext->Map(
                 stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
-        const auto *pixel = static_cast<const uint8_t *>(mapped.pData) +
-            (2u * mapped.RowPitch) + (2u * 4u);
-        const uint8_t red = pixel[0], green = pixel[1];
-        const uint8_t blue = pixel[2], alpha = pixel[3];
-        const bool pixelMatches =
+        const auto *pixels = static_cast<const uint8_t *>(mapped.pData);
+        const auto *inside = pixels + mapped.RowPitch + 4u;
+        const auto *outside = pixels + (3u * mapped.RowPitch) + (3u * 4u);
+        const uint8_t red = inside[0], green = inside[1];
+        const uint8_t blue = inside[2], alpha = inside[3];
+        const bool insideMatches =
             std::abs(static_cast<int>(red) - 64) <= 2 &&
             std::abs(static_cast<int>(green) - 128) <= 2 &&
             std::abs(static_cast<int>(blue) - 191) <= 2 &&
             alpha >= 253;
+        const bool outsideMatches =
+            outside[0] <= 2 && outside[1] <= 2 &&
+            outside[2] <= 2 && outside[3] >= 253;
         nativeDevice->context.immediateContext->Unmap(stagingTexture.Get(), 0);
-        if (!pixelMatches) {
+        if (!insideMatches || !outsideMatches) {
             std::fprintf(stderr,
-                "MSAA descriptor remap smoke: output pixel mismatch (%u,%u,%u,%u)\\n",
-                red, green, blue, alpha);
+                "MSAA/scissor smoke: inside (%u,%u,%u,%u), outside (%u,%u,%u,%u)\\n",
+                red, green, blue, alpha,
+                outside[0], outside[1], outside[2], outside[3]);
             return false;
         }
     }
