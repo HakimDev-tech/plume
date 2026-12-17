@@ -356,6 +356,14 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         return;
     }
     const UINT mostDetailedMip = desc.mipSlice;
+    const UINT arrayIndex = desc.arrayIndex;
+    const UINT arraySize = desc.arraySize == UINT32_MAX
+        ? (arrayIndex <= td.arraySize ? td.arraySize - arrayIndex : 0)
+        : desc.arraySize;
+    if (!arraySize || arrayIndex >= td.arraySize || arraySize > td.arraySize - arrayIndex) {
+        error = "Texture-view array range is out of bounds.";
+        return;
+    }
     const UINT mipLevels = desc.mipLevels == UINT32_MAX
         ? td.mipLevels - std::min(td.mipLevels, mostDetailedMip)
         : desc.mipLevels;
@@ -375,7 +383,18 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         }
         if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
             if (td.multisampling.sampleCount > 1) {
-                native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+                if (td.arraySize > 1) {
+                    native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY;
+                    native.Texture2DMSArray.FirstArraySlice = arrayIndex;
+                    native.Texture2DMSArray.ArraySize = arraySize;
+                } else {
+                    native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+                }
+            } else if (td.arraySize > 1) {
+                native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+                native.Texture2DArray.MipSlice = mostDetailedMip;
+                native.Texture2DArray.FirstArraySlice = arrayIndex;
+                native.Texture2DArray.ArraySize = arraySize;
             } else {
                 native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
                 native.Texture2D.MipSlice = mostDetailedMip;
@@ -391,14 +410,32 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         native.Format = format;
         if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
             if (td.multisampling.sampleCount > 1) {
-                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+                if (td.arraySize > 1) {
+                    native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY;
+                    native.Texture2DMSArray.FirstArraySlice = arrayIndex;
+                    native.Texture2DMSArray.ArraySize = arraySize;
+                } else {
+                    native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+                }
+            } else if (td.arraySize > 1) {
+                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+                native.Texture2DArray.MipSlice = mostDetailedMip;
+                native.Texture2DArray.FirstArraySlice = arrayIndex;
+                native.Texture2DArray.ArraySize = arraySize;
             } else {
                 native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
                 native.Texture2D.MipSlice = mostDetailedMip;
             }
         } else if (td.dimension == RenderTextureDimension::TEXTURE_1D) {
-            native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE1D;
-            native.Texture1D.MipSlice = mostDetailedMip;
+            if (td.arraySize > 1) {
+                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE1DARRAY;
+                native.Texture1DArray.MipSlice = mostDetailedMip;
+                native.Texture1DArray.FirstArraySlice = arrayIndex;
+                native.Texture1DArray.ArraySize = arraySize;
+            } else {
+                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE1D;
+                native.Texture1D.MipSlice = mostDetailedMip;
+            }
         } else {
             native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE3D;
             native.Texture3D.MipSlice = mostDetailedMip;
@@ -416,7 +453,8 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
             if (td.arraySize > 1) {
                 native.Texture1DArray.MostDetailedMip = mostDetailedMip;
                 native.Texture1DArray.MipLevels = mipLevels;
-                native.Texture1DArray.ArraySize = td.arraySize;
+                native.Texture1DArray.FirstArraySlice = arrayIndex;
+                native.Texture1DArray.ArraySize = arraySize;
             } else {
                 native.Texture1D.MostDetailedMip = mostDetailedMip;
                 native.Texture1D.MipLevels = mipLevels;
@@ -425,14 +463,23 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
             if (td.multisampling.sampleCount > 1) {
                 native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
             } else if (td.flags & RenderTextureFlag::CUBE) {
-                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
-                native.TextureCube.MostDetailedMip = mostDetailedMip;
-                native.TextureCube.MipLevels = mipLevels;
+                if (arraySize >= 12) {
+                    native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+                    native.TextureCubeArray.MostDetailedMip = mostDetailedMip;
+                    native.TextureCubeArray.MipLevels = mipLevels;
+                    native.TextureCubeArray.First2DArrayFace = arrayIndex;
+                    native.TextureCubeArray.NumCubes = arraySize / 6;
+                } else {
+                    native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+                    native.TextureCube.MostDetailedMip = mostDetailedMip;
+                    native.TextureCube.MipLevels = mipLevels;
+                }
             } else if (td.arraySize > 1) {
                 native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
                 native.Texture2DArray.MostDetailedMip = mostDetailedMip;
                 native.Texture2DArray.MipLevels = mipLevels;
-                native.Texture2DArray.ArraySize = td.arraySize;
+                native.Texture2DArray.FirstArraySlice = arrayIndex;
+                native.Texture2DArray.ArraySize = arraySize;
             } else {
                 native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                 native.Texture2D.MostDetailedMip = mostDetailedMip;
