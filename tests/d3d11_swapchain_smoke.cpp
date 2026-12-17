@@ -403,6 +403,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     // cause the layout switch to reject the command list.
     commands->setGraphicsPipelineLayout(uiLayout.get());
     commands->setPipeline(uiPipeline.get());
+    commands->setGraphicsPipelineLayout(mainLayout.get());
+    commands->setPipeline(msaaPipeline.get());
 
     commands->resetQueryPool(timestamps, 0, 2);
     commands->writeTimestamp(timestamps, 0);
