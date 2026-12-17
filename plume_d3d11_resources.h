@@ -32,7 +32,7 @@ struct D3D11Buffer final : RenderBuffer {
     bool flushUploadData() noexcept;
     bool flushConstantPage(uint32_t pageIndex) noexcept;
     ID3D11Buffer *getConstantPage(uint64_t offset, UINT &firstConstant,
-                                  UINT &numConstants, uint32_t &pageIndex) const noexcept;
+                                  UINT &numConstants, uint32_t &pageIndex) noexcept;
     void unmap(uint32_t subresource = 0, const RenderRange *writtenRange = nullptr) override;
     std::unique_ptr<RenderBufferFormattedView> createBufferFormattedView(RenderFormat format) override;
     void setName(const std::string &name) override;
