@@ -563,7 +563,8 @@ D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
     }
 
     auto validateSize = [&](const D3D11Texture *texture) {
-        if (!texture || !texture->valid || texture->desc.dimension != RenderTextureDimension::TEXTURE_2D)
+        if (!texture || !texture->valid || texture->context != context ||
+            texture->desc.dimension != RenderTextureDimension::TEXTURE_2D)
             return false;
         if (width == 0 && height == 0) {
             width = texture->desc.width;
