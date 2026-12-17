@@ -5,6 +5,7 @@
 #include "plume_d3d11_pipeline.h"
 
 #include <algorithm>
+#include <set>
 
 namespace plume {
 namespace {
@@ -100,6 +101,7 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
     for (uint32_t i = 0; i < desc.pushConstantRangesCount; ++i) {
         const auto &range = desc.pushConstantRanges[i];
         if (!range.size || (range.offset & 3) || (range.size & 3) ||
+            range.binding >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT ||
             (range.stageFlags & ~(RenderShaderStageFlag::VERTEX |
                                   RenderShaderStageFlag::GEOMETRY |
                                   RenderShaderStageFlag::PIXEL))) {
@@ -111,7 +113,8 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
     for (uint32_t i = 0; i < desc.rootDescriptorDescsCount; ++i) {
         const auto &root = desc.rootDescriptorDescs[i];
         if (root.type != RenderRootDescriptorType::CONSTANT_BUFFER ||
-            root.registerSpace != 0) {
+            root.registerSpace != 0 ||
+            root.shaderRegister >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT) {
             error = "D3D11 supports only register-space-zero CBV root descriptors in this implementation.";
             return;
         }
@@ -143,6 +146,40 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
                 return;
             }
             descriptorSetRanges.back().push_back(entry);
+        }
+    }
+    // DXBC shader model 5.0 has no register spaces. Reject slot aliases
+    // across sets instead of allowing later descriptor binds to overwrite earlier ones.
+    std::set<std::pair<uint32_t, uint32_t>> occupied;
+    for (const auto &set : descriptorSetRanges) {
+        for (const auto &range : set) {
+            const uint32_t space = range.type == RenderDescriptorRangeType::CONSTANT_BUFFER ? 0u :
+                range.type == RenderDescriptorRangeType::SAMPLER ? 2u : 1u;
+            const uint32_t limit = space == 0 ? D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT :
+                space == 1 ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT :
+                             D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+            if (range.binding >= limit || range.count > limit - range.binding) {
+                error = "Descriptor range exceeds D3D11 shader-register limits.";
+                return;
+            }
+            for (uint32_t i = 0; i < range.count; ++i) {
+                if (!occupied.emplace(space, range.binding + i).second) {
+                    error = "Descriptor sets overlap shader registers; DXBC has no register-space support.";
+                    return;
+                }
+            }
+        }
+    }
+    for (const auto &range : pushConstantRanges) {
+        if (!occupied.emplace(0u, range.binding).second) {
+            error = "Push-constant CBV overlaps another constant-buffer register.";
+            return;
+        }
+    }
+    for (const auto &root : rootDescriptors) {
+        if (!occupied.emplace(0u, root.shaderRegister).second) {
+            error = "Root CBV overlaps another constant-buffer register.";
+            return;
         }
     }
     valid = true;
