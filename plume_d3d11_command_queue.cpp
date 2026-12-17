@@ -82,6 +82,13 @@ D3D11CommandList::D3D11CommandList(D3D11CommandQueue *commandQueue)
     valid = true;
 }
 
+void D3D11CommandList::trackUploadBuffer(const D3D11Buffer *buffer) {
+    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return;
+    auto *mutableBuffer = const_cast<D3D11Buffer *>(buffer);
+    if (std::find(uploadBuffers.begin(), uploadBuffers.end(), mutableBuffer) ==
+        uploadBuffers.end()) uploadBuffers.push_back(mutableBuffer);
+}
+
 void D3D11CommandList::reject(const std::string &operation) noexcept {
     valid = false;
     executable = false;
@@ -117,6 +124,16 @@ void D3D11CommandList::end() {
 
     recording = false;
     if (!valid) return;
+
+    // UploadAllocator in UnleashedRecomp intentionally keeps upload buffers
+    // persistently mapped. Flush their CPU mirrors only after recording is
+    // complete and before the native command list can be submitted.
+    for (D3D11Buffer *buffer : uploadBuffers) {
+        if (!buffer || !buffer->flushUploadData()) {
+            reject("flushing a persistently mapped D3D11 upload buffer failed");
+            return;
+        }
+    }
 
     const HRESULT hr = deferredContext->FinishCommandList(FALSE, &finishedCommands);
     if (FAILED(hr) || !finishedCommands) {
@@ -538,6 +555,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         return;
     }
 
+    trackUploadBuffer(buffer);
     const UINT firstConstant = static_cast<UINT>(reference.offset / 16u);
     const UINT numConstants = static_cast<UINT>((buffer->desc.size - reference.offset) / 16u);
     if (!numConstants || numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
@@ -582,6 +600,7 @@ void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
         reject("setIndexBuffer requires a valid buffer, supported index format and in-bounds range");
         return;
     }
+    trackUploadBuffer(buffer);
     deferredContext->IASetIndexBuffer(buffer->resource.Get(), format,
                                       static_cast<UINT>(view->buffer.offset));
 }
@@ -726,6 +745,7 @@ void D3D11CommandList::copyBufferRegion(
         reject("copyBufferRegion has incompatible resources, heap types or out-of-range byte offsets");
         return;
     }
+    trackUploadBuffer(src);
     D3D11_BOX sourceBox = {};
     sourceBox.left = static_cast<UINT>(srcReference.offset);
     sourceBox.right = static_cast<UINT>(srcReference.offset + size);
@@ -904,6 +924,7 @@ void D3D11CommandList::copyBuffer(const RenderBuffer *dstBuffer,
         reject("copyBuffer requires compatible D3D11 buffers of equal size and a DEFAULT/READBACK destination");
         return;
     }
+    trackUploadBuffer(src);
     deferredContext->CopyResource(dst->resource.Get(), src->resource.Get());
 }
 
