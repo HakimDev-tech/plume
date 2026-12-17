@@ -104,7 +104,6 @@ void D3D11CommandList::begin() {
     graphicsPushConstantData.clear();
     std::fill(std::begin(boundGraphicsDescriptorSets),
               std::end(boundGraphicsDescriptorSets), nullptr);
-    remappedSharedConstantBuffers.clear();
     recording = true;
     executable = false;
     error.clear();
@@ -265,7 +264,33 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         return;
     }
     auto &shadow = graphicsPushConstantData[rangeIndex];
-    std::memcpy(shadow.data() + offset, data, size);
+    std::vector<uint8_t> remappedPushConstants;
+    const void *pushData = data;
+    if (offset == 0 && size >= sizeof(uint32_t) &&
+        activeGraphicsPipelineLayout->descriptorSetRanges.size() == 2 &&
+        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless) {
+        uint32_t logicalIndex = 0;
+        std::memcpy(&logicalIndex, data, sizeof(logicalIndex));
+        const uint32_t logicalDescriptor = logicalIndex & 0x7fffffffu;
+        auto *textureSet = boundGraphicsDescriptorSets[0];
+        if (logicalDescriptor >= textureSet->entries.size() ||
+            !textureSet->entries[logicalDescriptor].assigned ||
+            !textureSet->entries[logicalDescriptor].shaderResource) {
+            reject("ImGui bindless texture index does not reference an assigned D3D11 SRV");
+            return;
+        }
+        ID3D11ShaderResourceView *view =
+            textureSet->entries[logicalDescriptor].shaderResource.Get();
+        deferredContext->VSSetShaderResources(0, 1, &view);
+        deferredContext->GSSetShaderResources(0, 1, &view);
+        deferredContext->PSSetShaderResources(0, 1, &view);
+        remappedPushConstants.assign(static_cast<const uint8_t *>(data),
+                                     static_cast<const uint8_t *>(data) + size);
+        const uint32_t physicalIndex = logicalIndex & 0x80000000u;
+        std::memcpy(remappedPushConstants.data(), &physicalIndex, sizeof(physicalIndex));
+        pushData = remappedPushConstants.data();
+    }
+    std::memcpy(shadow.data() + offset, pushData, size);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(deferredContext->Map(graphicsPushConstantBuffers[rangeIndex].Get(), 0,
                                     D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
@@ -387,6 +412,111 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         reject("root CBV requires a valid constant buffer and 16-byte-aligned in-range offset");
         return;
     }
+    // The game renderer's fourth descriptor table is virtualized through the
+    // 16 texture/sampler indices in SharedConstants. Rebind only the resources
+    // referenced by this draw and rewrite those indices to the physical slots.
+    struct SharedConstantsLayout {
+        uint32_t texture2DIndices[16];
+        uint32_t texture3DIndices[16];
+        uint32_t textureCubeIndices[16];
+        uint32_t samplerIndices[16];
+        uint32_t booleans;
+        uint32_t swappedTexcoords;
+        float halfPixelOffsetX;
+        float halfPixelOffsetY;
+        float alphaThreshold;
+    };
+    if (rootDescriptorIndex == 2 &&
+        activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
+        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[1] &&
+        boundGraphicsDescriptorSets[2] && boundGraphicsDescriptorSets[3] &&
+        boundGraphicsDescriptorSets[0] == boundGraphicsDescriptorSets[1] &&
+        boundGraphicsDescriptorSets[1] == boundGraphicsDescriptorSets[2] &&
+        boundGraphicsDescriptorSets[0]->boundless &&
+        boundGraphicsDescriptorSets[3]->boundless &&
+        buffer->desc.heapType == RenderHeapType::UPLOAD &&
+        !buffer->uploadMapped &&
+        reference.offset <= buffer->uploadData.size() &&
+        sizeof(SharedConstantsLayout) <= buffer->uploadData.size() - reference.offset) {
+        SharedConstantsLayout constants = {};
+        std::memcpy(&constants, buffer->uploadData.data() + reference.offset,
+                    sizeof(constants));
+        auto *textureSet = boundGraphicsDescriptorSets[0];
+        auto *samplerSet = boundGraphicsDescriptorSets[3];
+        auto bindTexture = [&](uint32_t logicalIndex, UINT slot) -> bool {
+            if (logicalIndex >= textureSet->entries.size()) return false;
+            const auto &entry = textureSet->entries[logicalIndex];
+            if (!entry.assigned || !entry.shaderResource) return false;
+            ID3D11ShaderResourceView *view = entry.shaderResource.Get();
+            deferredContext->VSSetShaderResources(slot, 1, &view);
+            deferredContext->GSSetShaderResources(slot, 1, &view);
+            deferredContext->PSSetShaderResources(slot, 1, &view);
+            return true;
+        };
+        auto bindSampler = [&](uint32_t logicalIndex, UINT slot) -> bool {
+            if (logicalIndex >= samplerSet->entries.size()) return false;
+            const auto &entry = samplerSet->entries[logicalIndex];
+            if (!entry.assigned || !entry.sampler) return false;
+            ID3D11SamplerState *sampler = entry.sampler.Get();
+            deferredContext->VSSetSamplers(slot, 1, &sampler);
+            deferredContext->GSSetSamplers(slot, 1, &sampler);
+            deferredContext->PSSetSamplers(slot, 1, &sampler);
+            return true;
+        };
+        for (uint32_t i = 0; i < 16; ++i) {
+            if (!bindTexture(constants.texture2DIndices[i], i) ||
+                !bindTexture(constants.texture3DIndices[i], 16u + i) ||
+                !bindTexture(constants.textureCubeIndices[i], 32u + i) ||
+                !bindSampler(constants.samplerIndices[i], i)) {
+                reject("SharedConstants references an unassigned logical texture or sampler descriptor");
+                return;
+            }
+            constants.texture2DIndices[i] = i;
+            constants.texture3DIndices[i] = i;
+            constants.textureCubeIndices[i] = i;
+            constants.samplerIndices[i] = i;
+        }
+        constexpr UINT sharedBytes =
+            static_cast<UINT>((sizeof(SharedConstantsLayout) + 15u) & ~15u);
+        if (!remappedSharedConstantBuffer) {
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = sharedBytes;
+            desc.Usage = D3D11_USAGE_DYNAMIC;
+            desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            const HRESULT hr = queue->deviceContext->device->CreateBuffer(
+                &desc, nullptr, &remappedSharedConstantBuffer);
+            if (FAILED(hr) || !remappedSharedConstantBuffer) {
+                reject("creating the D3D11 remapped SharedConstants CBV failed");
+                return;
+            }
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(deferredContext->Map(remappedSharedConstantBuffer.Get(), 0,
+                D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            reject("mapping the D3D11 remapped SharedConstants CBV failed");
+            return;
+        }
+        std::memset(mapped.pData, 0, sharedBytes);
+        std::memcpy(mapped.pData, &constants, sizeof(constants));
+        deferredContext->Unmap(remappedSharedConstantBuffer.Get(), 0);
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+        deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
+        ID3D11Buffer *nativeBuffer = remappedSharedConstantBuffer.Get();
+        if (context1) {
+            const UINT first = 0;
+            const UINT count = sharedBytes / 16u;
+            context1->VSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+            context1->GSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+            context1->PSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+        } else {
+            deferredContext->VSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+            deferredContext->GSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+            deferredContext->PSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+        }
+        return;
+    }
+
     const UINT firstConstant = static_cast<UINT>(reference.offset / 16u);
     const UINT numConstants = static_cast<UINT>((buffer->desc.size - reference.offset) / 16u);
     if (!numConstants || numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
