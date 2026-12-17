@@ -422,7 +422,15 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsDescriptorSet(textures3D.get(), 1);
     commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
-    commands->setGraphicsDescriptorSet(samplers.get(), 3);
+    commands->setGraphicsDescriptorSet(replacementSamplers.get(), 3);
+    // Reapply the full SharedConstants payload after the compact gamma-CBV
+    // path so the final recorded bindings exercise all sixteen logical indices.
+    memory = static_cast<uint8_t *>(upload->map());
+    if (!memory) return false;
+    std::memset(memory, 0, 65536);
+    std::memcpy(memory, &shared, sizeof(shared));
+    upload->unmap();
+    commands->setGraphicsRootDescriptor(upload->at(0), 2);
     commands->setPipeline(msaaPipeline.get());
     commands->setDepthBias(1.0f, 0.0f, 0.0f);
     commands->setDepthBias(1.0f, 0.0f, 0.0f); // Cached state reuse.
