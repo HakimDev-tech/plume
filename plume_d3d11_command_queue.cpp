@@ -1010,49 +1010,19 @@ void D3D11CommandList::resolveTextureRegion(
     RenderResolveMode resolveMode) {
     auto *dst = dynamic_cast<const D3D11Texture *>(dstTexture);
     auto *src = dynamic_cast<const D3D11Texture *>(srcTexture);
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
     if (!recording || !valid || !deferredContext || !dst || !src ||
         !dst->valid || !src->valid || dst->context != queue->deviceContext ||
         src->context != queue->deviceContext ||
         dst->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
         src->desc.dimension != RenderTextureDimension::TEXTURE_2D ||
+        dst->desc.width != src->desc.width || dst->desc.height != src->desc.height ||
         dst->desc.format != src->desc.format ||
         dst->desc.multisampling.sampleCount != 1 ||
         src->desc.multisampling.sampleCount <= 1 ||
-        FAILED(deferredContext.As(&context1)) || !context1) {
-        reject("resolveTextureRegion requires compatible 2D textures and ID3D11DeviceContext1");
-        return;
-    }
-    D3D11_RESOLVE_MODE mode = D3D11_RESOLVE_MODE_AVERAGE;
-    switch (resolveMode) {
-    case RenderResolveMode::MIN: mode = D3D11_RESOLVE_MODE_MIN; break;
-    case RenderResolveMode::MAX: mode = D3D11_RESOLVE_MODE_MAX; break;
-    case RenderResolveMode::AVERAGE: mode = D3D11_RESOLVE_MODE_AVERAGE; break;
-    default:
-        reject("resolveTextureRegion received an unknown resolve mode");
-        return;
-    }
-    RECT sourceRect = {};
-    const RECT *sourceRectPtr = nullptr;
-    if (srcRect) {
-        if (srcRect->left < 0 || srcRect->top < 0 ||
-            srcRect->right <= srcRect->left || srcRect->bottom <= srcRect->top ||
-            static_cast<uint32_t>(srcRect->right) > src->desc.width ||
-            static_cast<uint32_t>(srcRect->bottom) > src->desc.height) {
-            reject("resolveTextureRegion source rectangle is invalid");
-            return;
-        }
-        sourceRect.left = srcRect->left;
-        sourceRect.top = srcRect->top;
-        sourceRect.right = srcRect->right;
-        sourceRect.bottom = srcRect->bottom;
-        sourceRectPtr = &sourceRect;
-    }
-    const uint32_t width = srcRect ? static_cast<uint32_t>(srcRect->right - srcRect->left) : src->desc.width;
-    const uint32_t height = srcRect ? static_cast<uint32_t>(srcRect->bottom - srcRect->top) : src->desc.height;
-    if (dstX > dst->desc.width || width > dst->desc.width - dstX ||
-        dstY > dst->desc.height || height > dst->desc.height - dstY) {
-        reject("resolveTextureRegion destination rectangle exceeds destination texture");
+        dstX != 0 || dstY != 0 || srcRect ||
+        resolveMode != RenderResolveMode::AVERAGE ||
+        RenderFormatIsDepth(dst->desc.format)) {
+        reject("D3D11 ResolveSubresource supports only full-subresource color AVERAGE resolves; depth MIN/MAX and partial resolves are unavailable");
         return;
     }
     const DXGI_FORMAT format = resolveFormat(dst);
@@ -1060,9 +1030,10 @@ void D3D11CommandList::resolveTextureRegion(
         reject("resolveTextureRegion destination format has no DXGI mapping");
         return;
     }
-    context1->ResolveSubresourceRegion(dst->resource.Get(), 0, dstX, dstY,
-        src->resource.Get(), 0, sourceRectPtr, format, mode);
+    deferredContext->ResolveSubresource(dst->resource.Get(), 0,
+        src->resource.Get(), 0, format);
 }
+
 void D3D11CommandList::buildBottomLevelAS(const RenderAccelerationStructure *, RenderBufferReference, const RenderBottomLevelASBuildInfo &) { reject("buildBottomLevelAS"); }
 void D3D11CommandList::buildTopLevelAS(const RenderAccelerationStructure *, RenderBufferReference, RenderBufferReference, const RenderTopLevelASBuildInfo &) { reject("buildTopLevelAS"); }
 void D3D11CommandList::discardTexture(const RenderTexture *) { reject("discardTexture (D3D12-only operation)"); }
