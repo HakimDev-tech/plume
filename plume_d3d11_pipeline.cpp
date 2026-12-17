@@ -181,6 +181,11 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
             const bool isSampler = range.type == RenderDescriptorRangeType::SAMPLER;
             const bool isConstant = range.type == RenderDescriptorRangeType::CONSTANT_BUFFER;
             const uint32_t category = isConstant ? 0u : isSampler ? 2u : 1u;
+            if (isBoundlessRange && !isSampler &&
+                range.type != RenderDescriptorRangeType::TEXTURE) {
+                error = "D3D11 bindless emulation supports only texture and sampler descriptor arrays.";
+                return;
+            }
             const uint32_t physicalCount = isBoundlessRange
                 ? std::min<uint32_t>(16u, setDesc.boundlessRangeSize)
                 : range.count;
