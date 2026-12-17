@@ -516,6 +516,202 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         }
     }
 
+    // Exercise every logical sampler slot through the real SharedConstants remapper.
+    // Scalar packoffset declarations preserve the tightly packed CPU layout.
+    std::string samplerShaderSource = R"(
+        cbuffer SharedConstants : register(b2) {
+        uint texture2DIndex0 : packoffset(c0.x);
+        uint texture2DIndex1 : packoffset(c0.y);
+        uint texture2DIndex2 : packoffset(c0.z);
+        uint texture2DIndex3 : packoffset(c0.w);
+        uint texture2DIndex4 : packoffset(c1.x);
+        uint texture2DIndex5 : packoffset(c1.y);
+        uint texture2DIndex6 : packoffset(c1.z);
+        uint texture2DIndex7 : packoffset(c1.w);
+        uint texture2DIndex8 : packoffset(c2.x);
+        uint texture2DIndex9 : packoffset(c2.y);
+        uint texture2DIndex10 : packoffset(c2.z);
+        uint texture2DIndex11 : packoffset(c2.w);
+        uint texture2DIndex12 : packoffset(c3.x);
+        uint texture2DIndex13 : packoffset(c3.y);
+        uint texture2DIndex14 : packoffset(c3.z);
+        uint texture2DIndex15 : packoffset(c3.w);
+        uint texture3DIndex0 : packoffset(c4.x);
+        uint texture3DIndex1 : packoffset(c4.y);
+        uint texture3DIndex2 : packoffset(c4.z);
+        uint texture3DIndex3 : packoffset(c4.w);
+        uint texture3DIndex4 : packoffset(c5.x);
+        uint texture3DIndex5 : packoffset(c5.y);
+        uint texture3DIndex6 : packoffset(c5.z);
+        uint texture3DIndex7 : packoffset(c5.w);
+        uint texture3DIndex8 : packoffset(c6.x);
+        uint texture3DIndex9 : packoffset(c6.y);
+        uint texture3DIndex10 : packoffset(c6.z);
+        uint texture3DIndex11 : packoffset(c6.w);
+        uint texture3DIndex12 : packoffset(c7.x);
+        uint texture3DIndex13 : packoffset(c7.y);
+        uint texture3DIndex14 : packoffset(c7.z);
+        uint texture3DIndex15 : packoffset(c7.w);
+        uint textureCubeIndex0 : packoffset(c8.x);
+        uint textureCubeIndex1 : packoffset(c8.y);
+        uint textureCubeIndex2 : packoffset(c8.z);
+        uint textureCubeIndex3 : packoffset(c8.w);
+        uint textureCubeIndex4 : packoffset(c9.x);
+        uint textureCubeIndex5 : packoffset(c9.y);
+        uint textureCubeIndex6 : packoffset(c9.z);
+        uint textureCubeIndex7 : packoffset(c9.w);
+        uint textureCubeIndex8 : packoffset(c10.x);
+        uint textureCubeIndex9 : packoffset(c10.y);
+        uint textureCubeIndex10 : packoffset(c10.z);
+        uint textureCubeIndex11 : packoffset(c10.w);
+        uint textureCubeIndex12 : packoffset(c11.x);
+        uint textureCubeIndex13 : packoffset(c11.y);
+        uint textureCubeIndex14 : packoffset(c11.z);
+        uint textureCubeIndex15 : packoffset(c11.w);
+        uint samplerIndex0 : packoffset(c12.x);
+        uint samplerIndex1 : packoffset(c12.y);
+        uint samplerIndex2 : packoffset(c12.z);
+        uint samplerIndex3 : packoffset(c12.w);
+        uint samplerIndex4 : packoffset(c13.x);
+        uint samplerIndex5 : packoffset(c13.y);
+        uint samplerIndex6 : packoffset(c13.z);
+        uint samplerIndex7 : packoffset(c13.w);
+        uint samplerIndex8 : packoffset(c14.x);
+        uint samplerIndex9 : packoffset(c14.y);
+        uint samplerIndex10 : packoffset(c14.z);
+        uint samplerIndex11 : packoffset(c14.w);
+        uint samplerIndex12 : packoffset(c15.x);
+        uint samplerIndex13 : packoffset(c15.y);
+        uint samplerIndex14 : packoffset(c15.z);
+        uint samplerIndex15 : packoffset(c15.w);
+            uint booleans : packoffset(c16.x);
+            uint swappedTexcoords : packoffset(c16.y);
+            float halfPixelOffsetX : packoffset(c16.z);
+            float halfPixelOffsetY : packoffset(c16.w);
+            float alphaThreshold : packoffset(c17.x);
+        };
+        Texture2D<float4> g_Textures[16] : register(t0);
+        SamplerState g_Samplers[16] : register(s0);
+        float4 PSMain(float4 position : SV_Position) : SV_Target0 {
+            const float2 uv = float2(0.5f, 0.5f);
+            float4 color = 0.0f;
+            color += g_Textures[texture2DIndex0].SampleLevel(g_Samplers[samplerIndex0], uv, 0.0f);
+            color += g_Textures[texture2DIndex1].SampleLevel(g_Samplers[samplerIndex1], uv, 0.0f);
+            color += g_Textures[texture2DIndex2].SampleLevel(g_Samplers[samplerIndex2], uv, 0.0f);
+            color += g_Textures[texture2DIndex3].SampleLevel(g_Samplers[samplerIndex3], uv, 0.0f);
+            color += g_Textures[texture2DIndex4].SampleLevel(g_Samplers[samplerIndex4], uv, 0.0f);
+            color += g_Textures[texture2DIndex5].SampleLevel(g_Samplers[samplerIndex5], uv, 0.0f);
+            color += g_Textures[texture2DIndex6].SampleLevel(g_Samplers[samplerIndex6], uv, 0.0f);
+            color += g_Textures[texture2DIndex7].SampleLevel(g_Samplers[samplerIndex7], uv, 0.0f);
+            color += g_Textures[texture2DIndex8].SampleLevel(g_Samplers[samplerIndex8], uv, 0.0f);
+            color += g_Textures[texture2DIndex9].SampleLevel(g_Samplers[samplerIndex9], uv, 0.0f);
+            color += g_Textures[texture2DIndex10].SampleLevel(g_Samplers[samplerIndex10], uv, 0.0f);
+            color += g_Textures[texture2DIndex11].SampleLevel(g_Samplers[samplerIndex11], uv, 0.0f);
+            color += g_Textures[texture2DIndex12].SampleLevel(g_Samplers[samplerIndex12], uv, 0.0f);
+            color += g_Textures[texture2DIndex13].SampleLevel(g_Samplers[samplerIndex13], uv, 0.0f);
+            color += g_Textures[texture2DIndex14].SampleLevel(g_Samplers[samplerIndex14], uv, 0.0f);
+            color += g_Textures[texture2DIndex15].SampleLevel(g_Samplers[samplerIndex15], uv, 0.0f);
+            return color / 16.0f;
+        }
+    )";
+    Microsoft::WRL::ComPtr<ID3DBlob> samplerPixelBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> samplerCompileErrors;
+    HRESULT samplerHr = D3DCompile(samplerShaderSource.data(), samplerShaderSource.size(),
+        "plume_d3d11_sampler_slots.hlsl", nullptr, nullptr, "PSMain", "ps_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS, 0, &samplerPixelBytecode, &samplerCompileErrors);
+    if (FAILED(samplerHr) || !samplerPixelBytecode) {
+        if (samplerCompileErrors) std::fprintf(stderr, "Sampler slots PS compile: %s\\n",
+            static_cast<const char *>(samplerCompileErrors->GetBufferPointer()));
+        return false;
+    }
+    auto samplerPixelShader = device->createShader(samplerPixelBytecode->GetBufferPointer(),
+        samplerPixelBytecode->GetBufferSize(), "PSMain", RenderShaderFormat::DXBC);
+    auto samplerSource = device->createTexture(RenderTextureDesc::ColorTarget(
+        4, 4, RenderFormat::R8G8B8A8_UNORM));
+    auto samplerTarget = device->createTexture(RenderTextureDesc::ColorTarget(
+        4, 4, RenderFormat::R8G8B8A8_UNORM));
+    if (!samplerPixelShader || !samplerSource || !samplerTarget) return false;
+    textures2D->setTexture(logicalTextureIndex, samplerSource.get(),
+                           RenderTextureLayout::SHADER_READ);
+    const RenderTexture *samplerSourceAttachment[] = { samplerSource.get() };
+    const RenderTexture *samplerTargetAttachment[] = { samplerTarget.get() };
+    auto samplerSourceFramebuffer = device->createFramebuffer(
+        RenderFramebufferDesc(samplerSourceAttachment, 1));
+    auto samplerTargetFramebuffer = device->createFramebuffer(
+        RenderFramebufferDesc(samplerTargetAttachment, 1));
+    if (!samplerSourceFramebuffer || !samplerTargetFramebuffer) return false;
+    RenderGraphicsPipelineDesc samplerPipelineDesc;
+    samplerPipelineDesc.pipelineLayout = mainLayout.get();
+    samplerPipelineDesc.vertexShader = msaaVertexShader.get();
+    samplerPipelineDesc.pixelShader = samplerPixelShader.get();
+    samplerPipelineDesc.renderTargetCount = 1;
+    samplerPipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
+    auto samplerPipeline = device->createGraphicsPipeline(samplerPipelineDesc);
+    if (!samplerPipeline) return false;
+
+    auto samplerCommands = queue->createCommandList();
+    if (!samplerCommands) return false;
+    samplerCommands->begin();
+    samplerCommands->setFramebuffer(samplerSourceFramebuffer.get());
+    samplerCommands->clearColor(0, RenderColor(0.25f, 0.5f, 0.75f, 1.0f));
+    samplerCommands->setFramebuffer(samplerTargetFramebuffer.get());
+    samplerCommands->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+    samplerCommands->setGraphicsPipelineLayout(mainLayout.get());
+    samplerCommands->setGraphicsDescriptorSet(textures2D.get(), 0);
+    samplerCommands->setGraphicsDescriptorSet(textures3D.get(), 1);
+    samplerCommands->setGraphicsDescriptorSet(texturesCube.get(), 2);
+    samplerCommands->setGraphicsDescriptorSet(replacementSamplers.get(), 3);
+    samplerCommands->setGraphicsRootDescriptor(upload->at(0), 2);
+    samplerCommands->setPipeline(samplerPipeline.get());
+    samplerCommands->setViewports(RenderViewport(0.0f, 0.0f, 4.0f, 4.0f));
+    samplerCommands->drawInstanced(3, 1, 0, 0);
+    samplerCommands->end();
+    auto *samplerNative = dynamic_cast<D3D11CommandList *>(samplerCommands.get());
+    if (!samplerNative || !samplerNative->isExecutable()) {
+        std::fprintf(stderr, "Sampler slots smoke: %s\\n",
+            samplerNative ? samplerNative->getError().c_str() : "command-list type mismatch");
+        return false;
+    }
+    const RenderCommandList *samplerList = samplerCommands.get();
+    queue->executeCommandLists(&samplerList, 1, nullptr, 0, nullptr, 0, fence);
+    queue->waitForCommandFence(fence);
+
+    auto *samplerNativeTarget = dynamic_cast<D3D11Texture *>(samplerTarget.get());
+    if (!nativeDevice || !samplerNativeTarget || !samplerNativeTarget->texture2D) return false;
+    D3D11_TEXTURE2D_DESC samplerStagingDesc = {};
+    samplerNativeTarget->texture2D->GetDesc(&samplerStagingDesc);
+    samplerStagingDesc.Usage = D3D11_USAGE_STAGING;
+    samplerStagingDesc.BindFlags = 0;
+    samplerStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    samplerStagingDesc.MiscFlags = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> samplerStaging;
+    {
+        std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
+        if (FAILED(nativeDevice->context.device->CreateTexture2D(
+                &samplerStagingDesc, nullptr, &samplerStaging))) return false;
+        nativeDevice->context.immediateContext->CopyResource(
+            samplerStaging.Get(), samplerNativeTarget->texture2D.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(nativeDevice->context.immediateContext->Map(
+                samplerStaging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        const auto *pixel = static_cast<const uint8_t *>(mapped.pData) +
+            (2u * mapped.RowPitch) + (2u * 4u);
+        const uint8_t red = pixel[0], green = pixel[1];
+        const uint8_t blue = pixel[2], alpha = pixel[3];
+        const bool pixelMatches =
+            std::abs(static_cast<int>(red) - 64) <= 2 &&
+            std::abs(static_cast<int>(green) - 128) <= 2 &&
+            std::abs(static_cast<int>(blue) - 191) <= 2 &&
+            alpha >= 253;
+        nativeDevice->context.immediateContext->Unmap(samplerStaging.Get(), 0);
+        if (!pixelMatches) {
+            std::fprintf(stderr,
+                "Sampler slots smoke: center pixel mismatch (got %u,%u,%u,%u)\\n",
+                red, green, blue, alpha);
+            return false;
+        }
+    }
+
     timestamps->queryResults();
     const uint64_t *timestampResults = timestamps->getResults();
     return timestampResults && (timestampResults[0] != 0 || timestampResults[1] != 0);
