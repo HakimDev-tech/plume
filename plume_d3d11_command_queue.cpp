@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 #include <windows.h>
+#include <d3d11_1.h>
 
 namespace plume {
 namespace {
@@ -64,6 +65,11 @@ void D3D11CommandList::begin() {
 
     finishedCommands.Reset();
     deferredContext->ClearState();
+    activeGraphicsPipelineLayout = nullptr;
+    activeGraphicsPipeline = nullptr;
+    activeFramebuffer = nullptr;
+    graphicsPushConstantBuffers.clear();
+    graphicsPushConstantData.clear();
     recording = true;
     executable = false;
     error.clear();
@@ -108,35 +114,290 @@ void D3D11CommandList::barriers(
     // the resource-binding implementation, which is not part of this slice.
 }
 
-void D3D11CommandList::drawInstanced(uint32_t, uint32_t, uint32_t, uint32_t) {
-    reject("drawInstanced (graphics pipeline and resource binding are not implemented)");
+void D3D11CommandList::drawInstanced(uint32_t vertexCount, uint32_t instanceCount,
+                                     uint32_t startVertex, uint32_t startInstance) {
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipeline ||
+        !activeGraphicsPipelineLayout) {
+        reject("DrawInstanced requires an active graphics pipeline and pipeline layout");
+        return;
+    }
+    deferredContext->DrawInstanced(vertexCount, instanceCount, startVertex, startInstance);
 }
 
-void D3D11CommandList::drawIndexedInstanced(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) {
-    reject("drawIndexedInstanced (graphics pipeline and resource binding are not implemented)");
+void D3D11CommandList::drawIndexedInstanced(uint32_t indexCount, uint32_t instanceCount,
+                                            uint32_t startIndex, int32_t baseVertex,
+                                            uint32_t startInstance) {
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipeline ||
+        !activeGraphicsPipelineLayout) {
+        reject("DrawIndexedInstanced requires an active graphics pipeline and pipeline layout");
+        return;
+    }
+    deferredContext->DrawIndexedInstanced(indexCount, instanceCount, startIndex,
+                                          baseVertex, startInstance);
 }
 
 void D3D11CommandList::dispatch(uint32_t, uint32_t, uint32_t) { reject("dispatch/compute"); }
 void D3D11CommandList::traceRays(uint32_t, uint32_t, uint32_t, RenderBufferReference, const RenderShaderBindingGroupsInfo &) { reject("traceRays/ray tracing"); }
-void D3D11CommandList::setPipeline(const RenderPipeline *) { reject("setPipeline (D3D11 pipeline binding not implemented)"); }
+void D3D11CommandList::setPipeline(const RenderPipeline *pipeline) {
+    auto *graphics = dynamic_cast<const D3D11GraphicsPipeline *>(pipeline);
+    if (!recording || !valid || !deferredContext || !graphics || !graphics->valid) {
+        reject("setPipeline requires a valid D3D11 graphics pipeline");
+        return;
+    }
+    activeGraphicsPipeline = graphics;
+    deferredContext->VSSetShader(graphics->vertexShader.Get(), nullptr, 0);
+    deferredContext->GSSetShader(graphics->geometryShader.Get(), nullptr, 0);
+    deferredContext->PSSetShader(graphics->pixelShader.Get(), nullptr, 0);
+    deferredContext->IASetInputLayout(graphics->inputLayout.Get());
+    deferredContext->IASetPrimitiveTopology(graphics->topology);
+    deferredContext->RSSetState(graphics->rasterizerState.Get());
+    const FLOAT blendFactor[4] = {0, 0, 0, 0};
+    deferredContext->OMSetBlendState(graphics->blendState.Get(), blendFactor, 0xFFFFFFFF);
+    deferredContext->OMSetDepthStencilState(graphics->depthStencilState.Get(),
+                                            graphics->stencilReference);
+}
 void D3D11CommandList::setComputePipelineLayout(const RenderPipelineLayout *) { reject("setComputePipelineLayout"); }
 void D3D11CommandList::setComputePushConstants(uint32_t, const void *, uint32_t, uint32_t) { reject("setComputePushConstants"); }
 void D3D11CommandList::setComputeDescriptorSet(RenderDescriptorSet *, uint32_t) { reject("setComputeDescriptorSet"); }
-void D3D11CommandList::setGraphicsPipelineLayout(const RenderPipelineLayout *) { reject("setGraphicsPipelineLayout"); }
-void D3D11CommandList::setGraphicsPushConstants(uint32_t, const void *, uint32_t, uint32_t) { reject("setGraphicsPushConstants"); }
-void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *, uint32_t) { reject("setGraphicsDescriptorSet"); }
-void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference, uint32_t) { reject("setGraphicsRootDescriptor"); }
+void D3D11CommandList::setGraphicsPipelineLayout(const RenderPipelineLayout *layout) {
+    auto *native = dynamic_cast<const D3D11PipelineLayout *>(layout);
+    if (!recording || !valid || !deferredContext || !native || !native->valid) {
+        reject("setGraphicsPipelineLayout requires a valid D3D11 pipeline layout");
+        return;
+    }
+    activeGraphicsPipelineLayout = native;
+    graphicsPushConstantBuffers.clear();
+    graphicsPushConstantData.clear();
+    for (const auto &range : native->pushConstantRanges) {
+        const UINT byteWidth = (range.size + 15u) & ~15u;
+        if (!byteWidth || byteWidth > 65536u) {
+            reject("push-constant range exceeds the D3D11 constant-buffer limit");
+            return;
+        }
+        D3D11_BUFFER_DESC desc = {};
+        desc.ByteWidth = byteWidth;
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+        const HRESULT hr = queue->deviceContext->device->CreateBuffer(&desc, nullptr, &buffer);
+        if (FAILED(hr)) {
+            reject("failed to allocate a D3D11 push-constant buffer");
+            return;
+        }
+        graphicsPushConstantBuffers.emplace_back(std::move(buffer));
+        graphicsPushConstantData.emplace_back(byteWidth, 0);
+    }
+}
+
+void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void *data,
+                                                uint32_t offset, uint32_t size) {
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipelineLayout ||
+        !data || rangeIndex >= activeGraphicsPipelineLayout->pushConstantRanges.size() ||
+        rangeIndex >= graphicsPushConstantBuffers.size()) {
+        reject("setGraphicsPushConstants received invalid range/data/state");
+        return;
+    }
+    const auto &range = activeGraphicsPipelineLayout->pushConstantRanges[rangeIndex];
+    if (!size) size = range.size - std::min(range.size, offset);
+    if (offset > range.size || size > range.size - offset) {
+        reject("push-constant update exceeds its declared range");
+        return;
+    }
+    auto &shadow = graphicsPushConstantData[rangeIndex];
+    std::memcpy(shadow.data() + offset, data, size);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(deferredContext->Map(graphicsPushConstantBuffers[rangeIndex].Get(), 0,
+                                    D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        reject("mapping D3D11 push-constant buffer failed");
+        return;
+    }
+    std::memcpy(mapped.pData, shadow.data(), shadow.size());
+    deferredContext->Unmap(graphicsPushConstantBuffers[rangeIndex].Get(), 0);
+
+    const UINT slot = range.binding;
+    ID3D11Buffer *buffer = graphicsPushConstantBuffers[rangeIndex].Get();
+    if (range.stageFlags & RenderShaderStageFlag::VERTEX)
+        deferredContext->VSSetConstantBuffers(slot, 1, &buffer);
+    if (range.stageFlags & RenderShaderStageFlag::GEOMETRY)
+        deferredContext->GSSetConstantBuffers(slot, 1, &buffer);
+    if (range.stageFlags & RenderShaderStageFlag::PIXEL)
+        deferredContext->PSSetConstantBuffers(slot, 1, &buffer);
+}
+
+void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *, uint32_t) {
+    reject("setGraphicsDescriptorSet: descriptor-set resources are not implemented");
+}
+
+void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference,
+                                                  uint32_t rootDescriptorIndex) {
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipelineLayout ||
+        rootDescriptorIndex >= activeGraphicsPipelineLayout->rootDescriptors.size()) {
+        reject("setGraphicsRootDescriptor received invalid layout/index/state");
+        return;
+    }
+    const auto &root = activeGraphicsPipelineLayout->rootDescriptors[rootDescriptorIndex];
+    auto *buffer = dynamic_cast<const D3D11Buffer *>(reference.ref);
+    if (!buffer || !buffer->valid || !(buffer->desc.flags & RenderBufferFlag::CONSTANT) ||
+        reference.offset >= buffer->desc.size || (reference.offset & 15u)) {
+        reject("root CBV requires a valid constant buffer and 16-byte-aligned in-range offset");
+        return;
+    }
+    const UINT firstConstant = static_cast<UINT>(reference.offset / 16u);
+    const UINT numConstants = static_cast<UINT>((buffer->desc.size - reference.offset) / 16u);
+    if (!numConstants || numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
+        reject("root CBV range exceeds D3D11 limits");
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+    deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
+    ID3D11Buffer *nativeBuffer = buffer->resource.Get();
+    if (context1) {
+        const UINT first = firstConstant;
+        const UINT count = numConstants;
+        context1->VSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+        context1->GSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+        context1->PSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+    } else {
+        if (reference.offset != 0 || buffer->desc.size > 65536u) {
+            reject("D3D11.0 fallback supports only offset-zero constant buffers up to 64 KiB");
+            return;
+        }
+        deferredContext->VSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+        deferredContext->GSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+        deferredContext->PSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+    }
+}
 void D3D11CommandList::setRaytracingPipelineLayout(const RenderPipelineLayout *) { reject("setRaytracingPipelineLayout"); }
 void D3D11CommandList::setRaytracingPushConstants(uint32_t, const void *, uint32_t, uint32_t) { reject("setRaytracingPushConstants"); }
 void D3D11CommandList::setRaytracingDescriptorSet(RenderDescriptorSet *, uint32_t) { reject("setRaytracingDescriptorSet"); }
-void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *) { reject("setIndexBuffer"); }
-void D3D11CommandList::setVertexBuffers(uint32_t, const RenderVertexBufferView *, uint32_t, const RenderInputSlot *) { reject("setVertexBuffers"); }
-void D3D11CommandList::setViewports(const RenderViewport *, uint32_t) { reject("setViewports"); }
-void D3D11CommandList::setScissors(const RenderRect *, uint32_t) { reject("setScissors"); }
-void D3D11CommandList::setFramebuffer(const RenderFramebuffer *) { reject("setFramebuffer"); }
-void D3D11CommandList::setDepthBias(float, float, float) { reject("setDepthBias"); }
-void D3D11CommandList::clearColor(uint32_t, RenderColor, const RenderRect *, uint32_t) { reject("clearColor"); }
-void D3D11CommandList::clearDepthStencil(bool, bool, float, uint32_t, const RenderRect *, uint32_t) { reject("clearDepthStencil"); }
+void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
+    if (!recording || !valid || !deferredContext) { reject("setIndexBuffer outside recording"); return; }
+    if (!view) { deferredContext->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0); return; }
+    auto *buffer = dynamic_cast<const D3D11Buffer *>(view->buffer.ref);
+    DXGI_FORMAT format = view->format == RenderFormat::R16_UINT ? DXGI_FORMAT_R16_UINT :
+                         view->format == RenderFormat::R32_UINT ? DXGI_FORMAT_R32_UINT :
+                         DXGI_FORMAT_UNKNOWN;
+    if (!buffer || !buffer->valid || format == DXGI_FORMAT_UNKNOWN ||
+        view->buffer.offset > UINT32_MAX || view->size > buffer->desc.size - std::min<uint64_t>(buffer->desc.size, view->buffer.offset)) {
+        reject("setIndexBuffer requires a valid buffer, supported index format and in-bounds range");
+        return;
+    }
+    deferredContext->IASetIndexBuffer(buffer->resource.Get(), format,
+                                      static_cast<UINT>(view->buffer.offset));
+}
+
+void D3D11CommandList::setVertexBuffers(uint32_t startSlot,
+    const RenderVertexBufferView *views, uint32_t viewCount, const RenderInputSlot *inputSlots) {
+    if (!recording || !valid || !deferredContext ||
+        (viewCount && (!views || !inputSlots))) { reject("setVertexBuffers invalid arguments/state"); return; }
+    if (!viewCount) return;
+    std::vector<ID3D11Buffer *> buffers(viewCount, nullptr);
+    std::vector<UINT> strides(viewCount, 0), offsets(viewCount, 0);
+    for (uint32_t i = 0; i < viewCount; ++i) {
+        auto *buffer = dynamic_cast<const D3D11Buffer *>(views[i].buffer.ref);
+        if (!buffer || !buffer->valid || views[i].buffer.offset > UINT32_MAX ||
+            views[i].buffer.offset > buffer->desc.size ||
+            views[i].size > buffer->desc.size - views[i].buffer.offset) {
+            reject("setVertexBuffers contains an invalid buffer/range");
+            return;
+        }
+        buffers[i] = buffer->resource.Get();
+        offsets[i] = static_cast<UINT>(views[i].buffer.offset);
+        bool found = false;
+        for (uint32_t j = 0; j < viewCount; ++j) {
+            if (inputSlots[j].index == startSlot + i) {
+                strides[i] = inputSlots[j].stride;
+                found = true;
+                break;
+            }
+        }
+        if (!found) { reject("setVertexBuffers missing matching input slot stride"); return; }
+    }
+    deferredContext->IASetVertexBuffers(startSlot, viewCount, buffers.data(),
+                                        strides.data(), offsets.data());
+}
+
+void D3D11CommandList::setViewports(const RenderViewport *viewports, uint32_t count) {
+    if (!recording || !valid || !deferredContext || (count && !viewports) ||
+        count > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        reject("setViewports invalid arguments/count"); return;
+    }
+    std::vector<D3D11_VIEWPORT> native(count);
+    for (uint32_t i = 0; i < count; ++i)
+        native[i] = {viewports[i].x, viewports[i].y, viewports[i].width,
+                     viewports[i].height, viewports[i].minDepth, viewports[i].maxDepth};
+    deferredContext->RSSetViewports(count, native.empty() ? nullptr : native.data());
+}
+
+void D3D11CommandList::setScissors(const RenderRect *rects, uint32_t count) {
+    if (!recording || !valid || !deferredContext || (count && !rects) ||
+        count > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        reject("setScissors invalid arguments/count"); return;
+    }
+    std::vector<D3D11_RECT> native(count);
+    for (uint32_t i = 0; i < count; ++i)
+        native[i] = {rects[i].left, rects[i].top, rects[i].right, rects[i].bottom};
+    deferredContext->RSSetScissorRects(count, native.empty() ? nullptr : native.data());
+}
+
+void D3D11CommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
+    if (!recording || !valid || !deferredContext) { reject("setFramebuffer outside recording"); return; }
+    if (!framebuffer) {
+        deferredContext->OMSetRenderTargets(0, nullptr, nullptr);
+        activeFramebuffer = nullptr;
+        return;
+    }
+    auto *native = dynamic_cast<const D3D11Framebuffer *>(framebuffer);
+    if (!native || !native->valid) { reject("setFramebuffer requires a valid D3D11 framebuffer"); return; }
+    std::vector<ID3D11RenderTargetView *> targets;
+    targets.reserve(native->colorViews.size());
+    for (const auto &view : native->colorViews) targets.push_back(view.Get());
+    deferredContext->OMSetRenderTargets(static_cast<UINT>(targets.size()),
+        targets.empty() ? nullptr : targets.data(), native->depthView.Get());
+    activeFramebuffer = native;
+}
+
+void D3D11CommandList::setDepthBias(float, float, float) {
+    reject("setDepthBias requires a dynamic-rasterizer-state implementation");
+}
+
+void D3D11CommandList::clearColor(uint32_t attachment, RenderColor color,
+                                  const RenderRect *rects, uint32_t rectCount) {
+    if (!recording || !valid || !deferredContext || !activeFramebuffer ||
+        attachment >= activeFramebuffer->colorViews.size() ||
+        (rectCount && !rects)) { reject("clearColor invalid framebuffer/attachment/rects"); return; }
+    ID3D11RenderTargetView *view = activeFramebuffer->colorViews[attachment].Get();
+    if (!rectCount) {
+        deferredContext->ClearRenderTargetView(view, color.rgba);
+        return;
+    }
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+    deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
+    if (!context1) { reject("rectangular RTV clear requires ID3D11DeviceContext1"); return; }
+    std::vector<D3D11_RECT> native(rectCount);
+    for (uint32_t i = 0; i < rectCount; ++i)
+        native[i] = {rects[i].left, rects[i].top, rects[i].right, rects[i].bottom};
+    context1->ClearView(view, color.rgba, native.data(), rectCount);
+}
+
+void D3D11CommandList::clearDepthStencil(bool clearDepth, bool clearStencil,
+    float depthValue, uint32_t stencilValue, const RenderRect *rects, uint32_t rectCount) {
+    if (!recording || !valid || !deferredContext || !activeFramebuffer ||
+        !activeFramebuffer->depthView || (rectCount && !rects)) {
+        reject("clearDepthStencil requires an active depth framebuffer and valid rectangles");
+        return;
+    }
+    if (rectCount) {
+        reject("rectangular depth/stencil clear is not supported by this D3D11 implementation");
+        return;
+    }
+    UINT flags = (clearDepth ? D3D11_CLEAR_DEPTH : 0) |
+                 (clearStencil ? D3D11_CLEAR_STENCIL : 0);
+    if (flags) deferredContext->ClearDepthStencilView(activeFramebuffer->depthView.Get(),
+        flags, depthValue, static_cast<UINT8>(stencilValue));
+}
 void D3D11CommandList::copyBufferRegion(RenderBufferReference, RenderBufferReference, uint64_t) { reject("copyBufferRegion"); }
 void D3D11CommandList::copyTextureRegion(const RenderTextureCopyLocation &, const RenderTextureCopyLocation &, uint32_t, uint32_t, uint32_t, const RenderBox *) { reject("copyTextureRegion"); }
 void D3D11CommandList::copyBuffer(const RenderBuffer *, const RenderBuffer *) { reject("copyBuffer"); }
