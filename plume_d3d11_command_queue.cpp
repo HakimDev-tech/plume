@@ -110,9 +110,25 @@ void D3D11CommandList::barriers(
         reject("barriers with a non-zero count and null array");
         return;
     }
-    // D3D11 has implicit resource-state tracking. This is intentionally not
-    // translated into a native command; binding hazards must be handled by
-    // the resource-binding implementation, which is not part of this slice.
+    for (uint32_t i = 0; i < bufferBarriersCount; ++i) {
+        auto *buffer = dynamic_cast<D3D11Buffer *>(bufferBarriers[i].buffer);
+        if (!buffer || !buffer->valid ||
+            (bufferBarriers[i].accessBits & ~(RenderBufferAccess::READ | RenderBufferAccess::WRITE))) {
+            reject("barriers contains a foreign buffer or invalid access mask");
+            return;
+        }
+    }
+    for (uint32_t i = 0; i < textureBarriersCount; ++i) {
+        auto *texture = dynamic_cast<D3D11Texture *>(textureBarriers[i].texture);
+        if (!texture || !texture->valid ||
+            textureBarriers[i].layout == RenderTextureLayout::UNKNOWN) {
+            reject("barriers contains a foreign texture or UNKNOWN layout");
+            return;
+        }
+    }
+    // D3D11 tracks resource states implicitly. The resource arguments are
+    // validated above; native binding calls perform the required hazard
+    // unbinding. No D3D12-style transition barrier is emitted.
 }
 
 void D3D11CommandList::drawInstanced(uint32_t vertexCount, uint32_t instanceCount,
