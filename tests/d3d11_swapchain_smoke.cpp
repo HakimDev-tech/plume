@@ -140,11 +140,12 @@ static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
     auto copyQueue = device->createCommandQueue(RenderCommandListType::COPY);
     auto upload = device->createBuffer(RenderBufferDesc::UploadBuffer(256));
     auto destination = device->createBuffer(RenderBufferDesc::DefaultBuffer(256));
+    auto readback = device->createBuffer(RenderBufferDesc::ReadbackBuffer(256));
     auto sourceTexture = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
     auto destinationTexture = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
-    if (!copyQueue || !upload || !destination ||
+    if (!copyQueue || !upload || !destination || !readback ||
         !sourceTexture || !destinationTexture) return false;
 
     auto *bytes = static_cast<uint8_t *>(upload->map());
@@ -158,6 +159,7 @@ static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
     commands->copyBuffer(destination.get(), upload.get());
     commands->copyBufferRegion(destination->at(64), upload->at(0), 64);
     commands->copyTexture(destinationTexture.get(), sourceTexture.get());
+    commands->copyBuffer(readback.get(), destination.get());
     commands->end();
 
     auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
@@ -169,7 +171,19 @@ static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
     const RenderCommandList *list = commands.get();
     copyQueue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     copyQueue->waitForCommandFence(fence);
-    return true;
+    auto *copied = static_cast<const uint8_t *>(readback->map());
+    if (!copied) return false;
+    bool dataMatches = true;
+    for (uint32_t i = 0; i < 256; ++i) {
+        const uint8_t expected = static_cast<uint8_t>(i < 64 ? i :
+            (i < 128 ? i - 64 : i));
+        if (copied[i] != expected) {
+            dataMatches = false;
+            break;
+        }
+    }
+    readback->unmap();
+    return dataMatches;
 }
 
 int main() {
