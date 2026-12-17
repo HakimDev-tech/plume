@@ -80,7 +80,7 @@ bool D3D11EventSync::wait(ID3D11DeviceContext *context) noexcept {
 }
 
 bool D3D11TimestampQueryPool::create(
-    D3D11DeviceContext *context, uint32_t queryCount) noexcept {
+    D3D11DeviceContext *context, uint32_t queryCount) {
     if (!context || !context->isValid() || !queryCount) return false;
 
     deviceContext = context;
