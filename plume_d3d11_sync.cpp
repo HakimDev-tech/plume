@@ -144,6 +144,7 @@ bool D3D11TimestampQueryPool::writeTimestamp(
 void D3D11TimestampQueryPool::queryResults() {
     if (!valid || !deviceContext || rangeActive || !disjoint) return;
 
+    std::lock_guard<std::mutex> lock(deviceContext->immediateContextMutex);
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData = {};
     HRESULT hr = deviceContext->immediateContext->GetData(
         disjoint.Get(), &disjointData, sizeof(disjointData),
