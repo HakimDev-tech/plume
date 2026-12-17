@@ -435,20 +435,22 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         const auto *outside = pixels + (3u * mapped.RowPitch) + (3u * 4u);
         const uint8_t red = inside[0], green = inside[1];
         const uint8_t blue = inside[2], alpha = inside[3];
+        const uint8_t outsideRed = outside[0], outsideGreen = outside[1];
+        const uint8_t outsideBlue = outside[2], outsideAlpha = outside[3];
         const bool insideMatches =
             std::abs(static_cast<int>(red) - 64) <= 2 &&
             std::abs(static_cast<int>(green) - 128) <= 2 &&
             std::abs(static_cast<int>(blue) - 191) <= 2 &&
             alpha >= 253;
         const bool outsideMatches =
-            outside[0] <= 2 && outside[1] <= 2 &&
-            outside[2] <= 2 && outside[3] >= 253;
+            outsideRed <= 2 && outsideGreen <= 2 &&
+            outsideBlue <= 2 && outsideAlpha >= 253;
         nativeDevice->context.immediateContext->Unmap(stagingTexture.Get(), 0);
         if (!insideMatches || !outsideMatches) {
             std::fprintf(stderr,
                 "MSAA/scissor smoke: inside (%u,%u,%u,%u), outside (%u,%u,%u,%u)\\n",
                 red, green, blue, alpha,
-                outside[0], outside[1], outside[2], outside[3]);
+                outsideRed, outsideGreen, outsideBlue, outsideAlpha);
             return false;
         }
     }
