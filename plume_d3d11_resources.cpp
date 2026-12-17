@@ -198,9 +198,8 @@ std::unique_ptr<RenderBufferFormattedView> D3D11Buffer::createBufferFormattedVie
 
 void D3D11Buffer::setName(const std::string &name) {
     if (resource) {
-        std::wstring wide(name.begin(), name.end());
         resource->SetPrivateData(WKPDID_D3DDebugObjectName,
-            static_cast<UINT>(wide.size()), wide.data());
+            static_cast<UINT>(name.size()), name.data());
     }
 }
 
@@ -286,9 +285,8 @@ std::unique_ptr<RenderTextureView> D3D11Texture::createTextureView(
 
 void D3D11Texture::setName(const std::string &name) {
     if (!resource) return;
-    std::wstring wide(name.begin(), name.end());
     resource->SetPrivateData(WKPDID_D3DDebugObjectName,
-        static_cast<UINT>(wide.size()), wide.data());
+        static_cast<UINT>(name.size()), name.data());
 }
 
 D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
@@ -486,6 +484,10 @@ D3D11Shader::D3D11Shader(const void *data, uint64_t size,
         return;
     }
     const auto *bytes = static_cast<const uint8_t *>(data);
+    if (size < 4 || std::memcmp(bytes, "DXBC", 4) != 0) {
+        error = "Shader bytecode does not have the DXBC container signature.";
+        return;
+    }
     bytecode.assign(bytes, bytes + static_cast<size_t>(size));
     valid = true;
 }
