@@ -257,6 +257,10 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
         }
     }
     for (const auto &entry : native->entries) {
+        if (!entry.assigned) {
+            reject("descriptor set contains an uninitialized descriptor");
+            return;
+        }
         const UINT slot = entry.slot;
         switch (entry.type) {
         case RenderDescriptorRangeType::CONSTANT_BUFFER: {
