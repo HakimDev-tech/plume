@@ -461,7 +461,13 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
             }
         } else if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
             if (td.multisampling.sampleCount > 1) {
-                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+                if (td.arraySize > 1) {
+                    native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMSARRAY;
+                    native.Texture2DMSArray.FirstArraySlice = arrayIndex;
+                    native.Texture2DMSArray.ArraySize = arraySize;
+                } else {
+                    native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+                }
             } else if (td.flags & RenderTextureFlag::CUBE) {
                 if (arraySize >= 12) {
                     native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
@@ -508,7 +514,19 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
             : format;
         if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
             if (td.multisampling.sampleCount > 1) {
-                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+                if (td.arraySize > 1) {
+                    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMSARRAY;
+                    srvDesc.Texture2DMSArray.FirstArraySlice = arrayIndex;
+                    srvDesc.Texture2DMSArray.ArraySize = arraySize;
+                } else {
+                    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+                }
+            } else if (td.arraySize > 1) {
+                srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                srvDesc.Texture2DArray.MostDetailedMip = mostDetailedMip;
+                srvDesc.Texture2DArray.MipLevels = mipLevels;
+                srvDesc.Texture2DArray.FirstArraySlice = arrayIndex;
+                srvDesc.Texture2DArray.ArraySize = arraySize;
             } else {
                 srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                 srvDesc.Texture2D.MostDetailedMip = mostDetailedMip;
