@@ -298,6 +298,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     constexpr uint32_t replacementSamplerBase = 200;
     std::array<std::unique_ptr<RenderSampler>, 16> samplerObjects = {};
     std::array<std::unique_ptr<RenderSampler>, 16> replacementSamplerObjects = {};
+    samplers->setSampler(0, sampler.get());
+    replacementSamplers->setSampler(0, sampler.get());
     for (uint32_t i = 0; i < 16; ++i) {
         RenderSamplerDesc firstDesc;
         firstDesc.minFilter = (i & 1u) ? RenderFilter::NEAREST : RenderFilter::LINEAR;
@@ -403,7 +405,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     const uint32_t imguiTextureIndex = 0x80000000u | logicalTextureIndex;
     commands->setGraphicsPipelineLayout(uiLayout.get());
     commands->setGraphicsDescriptorSet(textures2D.get(), 0);
-    commands->setGraphicsDescriptorSet(samplers.get(), 1);
+    commands->setGraphicsDescriptorSet(replacementSamplers.get(), 1);
     commands->setGraphicsPushConstants(0, &imguiTextureIndex, 36, sizeof(imguiTextureIndex));
 
     // Render the MSAA source into a single-sample target. This verifies the
