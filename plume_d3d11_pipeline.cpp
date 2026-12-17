@@ -139,9 +139,10 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
     }
     for (uint32_t set = 0; set < desc.descriptorSetDescsCount; ++set) {
         const auto &setDesc = desc.descriptorSetDescs[set];
-        if (setDesc.lastRangeIsBoundless ||
-            (setDesc.descriptorRangesCount && !setDesc.descriptorRanges)) {
-            error = "D3D11 does not support boundless descriptor ranges in this implementation.";
+        if ((setDesc.descriptorRangesCount && !setDesc.descriptorRanges) ||
+            (setDesc.lastRangeIsBoundless &&
+             (!setDesc.descriptorRangesCount || !setDesc.boundlessRangeSize))) {
+            error = "Pipeline layout contains an invalid boundless descriptor range.";
             return;
         }
         descriptorSetRanges.emplace_back();
@@ -167,21 +168,38 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
     auto reserveSlot = [&](uint32_t space, uint32_t slot, uint32_t stage) {
         return occupied.emplace(space, slot, stage).second;
     };
-    for (const auto &set : descriptorSetRanges) {
-        for (const auto &range : set) {
-            const uint32_t space = range.type == RenderDescriptorRangeType::CONSTANT_BUFFER ? 0u :
-                range.type == RenderDescriptorRangeType::SAMPLER ? 2u : 1u;
-            const uint32_t limit = space == 0 ? D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT :
-                space == 1 ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT :
-                             D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
-            if (range.binding >= limit || range.count > limit - range.binding) {
-                error = "Descriptor range exceeds D3D11 shader-register limits.";
+    for (uint32_t setIndex = 0; setIndex < descriptorSetRanges.size(); ++setIndex) {
+        const auto &set = descriptorSetRanges[setIndex];
+        const auto &setDesc = desc.descriptorSetDescs[setIndex];
+        for (uint32_t rangeIndex = 0; rangeIndex < set.size(); ++rangeIndex) {
+            const auto &range = set[rangeIndex];
+            const bool isBoundlessRange = setDesc.lastRangeIsBoundless &&
+                rangeIndex == set.size() - 1;
+            const bool isSampler = range.type == RenderDescriptorRangeType::SAMPLER;
+            const bool isConstant = range.type == RenderDescriptorRangeType::CONSTANT_BUFFER;
+            const uint32_t category = isConstant ? 0u : isSampler ? 2u : 1u;
+            const uint32_t physicalCount = isBoundlessRange
+                ? std::min<uint32_t>(16u, setDesc.boundlessRangeSize)
+                : range.count;
+            uint32_t registerBase = range.binding;
+            if (!isSampler && !isConstant && setIndex < 3)
+                registerBase += setIndex * 16u;
+            else if (!isSampler && !isConstant && isBoundlessRange) {
+                error = "D3D11 bindless texture ranges are supported only in descriptor sets 0, 1 and 2.";
                 return;
             }
-            for (uint32_t i = 0; i < range.count; ++i) {
+            const uint32_t limit = category == 0 ? D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT :
+                category == 1 ? D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT :
+                                D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT;
+            if (registerBase >= limit || physicalCount > limit - registerBase ||
+                (isBoundlessRange && (isConstant || physicalCount != 16u))) {
+                error = "Descriptor range exceeds the D3D11 physical shader-register window.";
+                return;
+            }
+            for (uint32_t i = 0; i < physicalCount; ++i) {
                 for (uint32_t stage : {1u, 2u, 4u}) {
-                    if (!reserveSlot(space, range.binding + i, stage)) {
-                        error = "Descriptor sets overlap shader registers; DXBC has no register-space support.";
+                    if (!reserveSlot(category, registerBase + i, stage)) {
+                        error = "Descriptor sets overlap D3D11 shader registers after register-space remapping.";
                         return;
                     }
                 }
