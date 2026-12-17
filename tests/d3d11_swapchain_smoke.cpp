@@ -318,6 +318,9 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         replacementSamplers->setSampler(replacementSamplerBase + i,
                                         replacementSamplerObjects[i].get());
     }
+    // ImGui binds descriptor zero directly to s0; keep that entry consistent
+    // with the expected replacement object as well.
+    replacementSamplers->setSampler(0, replacementSamplerObjects[0].get());
     textures2D->setTexture(0, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures2D->setTexture(logicalTextureIndex, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures3D->setTexture(0, texture3D.get(), RenderTextureLayout::SHADER_READ);
