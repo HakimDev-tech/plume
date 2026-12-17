@@ -223,30 +223,34 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
     if (hasConstantUsage) {
         constexpr uint64_t pageSize = 65536;
         const uint64_t pageCount = (desc.size + pageSize - 1) / pageSize;
-        constantPages.reserve(static_cast<size_t>(pageCount));
-        for (uint64_t page = 0; page < pageCount; ++page) {
-            const uint64_t pageOffset = page * pageSize;
-            const UINT byteWidth = static_cast<UINT>(
-                std::min<uint64_t>(pageSize, desc.size - pageOffset));
-            D3D11_BUFFER_DESC constantDesc = {};
-            constantDesc.ByteWidth = byteWidth;
-            constantDesc.Usage = native.Usage;
-            constantDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-            constantDesc.CPUAccessFlags = native.CPUAccessFlags;
-            D3D11_SUBRESOURCE_DATA constantData = {};
-            constantData.pSysMem = initialData
-                ? static_cast<const uint8_t *>(initialData) + pageOffset : nullptr;
-            Microsoft::WRL::ComPtr<ID3D11Buffer> pageBuffer;
-            const HRESULT pageHr = context->device->CreateBuffer(
-                &constantDesc, initialData ? &constantData : nullptr, &pageBuffer);
-            if (FAILED(pageHr) || !pageBuffer) {
-                error = "Creating a D3D11 64-KiB constant-buffer page failed (HRESULT=" +
-                    std::to_string(static_cast<unsigned long>(pageHr)) + ").";
-                constantPages.clear();
-                resource.Reset();
-                return;
+        constantPages.resize(static_cast<size_t>(pageCount));
+        // DEFAULT buffers with initial data need their CBV pages populated
+        // immediately. UPLOAD pages are created lazily when a command list
+        // first references a page, avoiding hundreds of unused 64-KiB buffers.
+        if (desc.heapType != RenderHeapType::UPLOAD) {
+            for (uint64_t page = 0; page < pageCount; ++page) {
+                const uint64_t pageOffset = page * pageSize;
+                const UINT byteWidth = static_cast<UINT>(
+                    std::min<uint64_t>(pageSize, desc.size - pageOffset));
+                D3D11_BUFFER_DESC constantDesc = {};
+                constantDesc.ByteWidth = byteWidth;
+                constantDesc.Usage = native.Usage;
+                constantDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                constantDesc.CPUAccessFlags = native.CPUAccessFlags;
+                D3D11_SUBRESOURCE_DATA constantData = {};
+                constantData.pSysMem = initialData
+                    ? static_cast<const uint8_t *>(initialData) + pageOffset : nullptr;
+                const HRESULT pageHr = context->device->CreateBuffer(
+                    &constantDesc, initialData ? &constantData : nullptr,
+                    &constantPages[static_cast<size_t>(page)]);
+                if (FAILED(pageHr) || !constantPages[static_cast<size_t>(page)]) {
+                    error = "Creating a D3D11 64-KiB constant-buffer page failed (HRESULT=" +
+                        std::to_string(static_cast<unsigned long>(pageHr)) + ").";
+                    constantPages.clear();
+                    resource.Reset();
+                    return;
+                }
             }
-            constantPages.push_back(std::move(pageBuffer));
         }
     }
     valid = true;
@@ -303,7 +307,7 @@ bool D3D11Buffer::flushConstantPage(uint32_t pageIndex) noexcept {
 
 ID3D11Buffer *D3D11Buffer::getConstantPage(
     uint64_t offset, UINT &firstConstant, UINT &numConstants,
-    uint32_t &pageIndex) const noexcept {
+    uint32_t &pageIndex) noexcept {
     if (!valid || constantPages.empty() || offset >= desc.size || (offset & 15u))
         return nullptr;
     constexpr uint64_t pageSize = 65536;
@@ -315,6 +319,16 @@ ID3D11Buffer *D3D11Buffer::getConstantPage(
     numConstants = static_cast<UINT>((pageBytes - pageOffset) / 16u);
     if (pageIndex >= constantPages.size() || !numConstants ||
         numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) return nullptr;
+    if (!constantPages[pageIndex]) {
+        if (desc.heapType != RenderHeapType::UPLOAD) return nullptr;
+        D3D11_BUFFER_DESC native = {};
+        native.ByteWidth = static_cast<UINT>(pageBytes);
+        native.Usage = D3D11_USAGE_DYNAMIC;
+        native.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        native.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(context->device->CreateBuffer(
+                &native, nullptr, &constantPages[pageIndex]))) return nullptr;
+    }
     return constantPages[pageIndex].Get();
 }
 
@@ -330,8 +344,9 @@ void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     if (desc.heapType == RenderHeapType::UPLOAD) {
         if (!uploadMapped) return;
         flushUploadData();
-        for (uint32_t page = 0; page < constantPages.size(); ++page)
-            flushConstantPage(page);
+        for (uint32_t page = 0; page < constantPages.size(); ++page) {
+            if (constantPages[page]) flushConstantPage(page);
+        }
         uploadMapped = false;
     }
 }
@@ -975,7 +990,15 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
             error = "D3D11 constant-buffer descriptors require a dedicated constant page no larger than 64 KiB.";
             return;
         }
-        entry.constantBuffer = native->constantPages[0];
+        UINT firstConstant = 0, numConstants = 0;
+        uint32_t pageIndex = 0;
+        ID3D11Buffer *constantPage = const_cast<D3D11Buffer *>(native)->getConstantPage(
+            0, firstConstant, numConstants, pageIndex);
+        if (!constantPage) {
+            error = "Creating the D3D11 constant-buffer page failed.";
+            return;
+        }
+        entry.constantBuffer = constantPage;
         entry.sourceBuffer = native;
         entry.numConstants = static_cast<UINT>(size / 16);
         entry.fullBufferRange = size == native->desc.size;
