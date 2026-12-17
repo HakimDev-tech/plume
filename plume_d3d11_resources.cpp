@@ -355,11 +355,8 @@ void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     }
     if (desc.heapType == RenderHeapType::UPLOAD) {
         if (!uploadMapped) return;
-        flushUploadData();
-        for (uint32_t page = 0; page < constantPages.size(); ++page) {
-            if (constantPages[page]) flushConstantPage(page);
-        }
         uploadMapped = false;
+        ++uploadVersion;
     }
 }
 
