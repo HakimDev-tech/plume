@@ -294,6 +294,14 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
 
+    // UnleashedRecomp keeps all four bindless sets attached for the copy and
+    // MSAA resolve path. Exercise the same remapping state, not only the
+    // reduced set-zero-only case above.
+    commands->setGraphicsDescriptorSet(textures3D.get(), 1);
+    commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
+    commands->setGraphicsDescriptorSet(samplers.get(), 3);
+    commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
+
     // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
     const uint32_t imguiTextureIndex = 0x80000000u | logicalTextureIndex;
     commands->setGraphicsPipelineLayout(uiLayout.get());
