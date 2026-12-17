@@ -189,7 +189,7 @@ void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
         desc.heapType == RenderHeapType::DEFAULT) return nullptr;
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     const D3D11_MAP mode = (desc.heapType == RenderHeapType::READBACK)
-        ? D3D11_MAP_READ : D3D11_MAP_WRITE;
+        ? D3D11_MAP_READ : D3D11_MAP_WRITE_DISCARD;
     if (FAILED(context->immediateContext->Map(resource.Get(), subresource, mode, 0, &mapped)))
         return nullptr;
     return mapped.pData;
