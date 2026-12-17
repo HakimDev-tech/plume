@@ -269,6 +269,8 @@ void D3D11CommandList::setGraphicsPipelineLayout(const RenderPipelineLayout *lay
     activeGraphicsPipelineLayout = native;
     graphicsPushConstantBuffers.clear();
     graphicsPushConstantData.clear();
+    std::fill(std::begin(boundGraphicsDescriptorSets),
+              std::end(boundGraphicsDescriptorSets), nullptr);
     for (const auto &range : native->pushConstantRanges) {
         const UINT byteWidth = (range.size + 15u) & ~15u;
         if (!byteWidth || byteWidth > 65536u) {
