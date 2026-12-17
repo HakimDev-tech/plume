@@ -6,6 +6,7 @@
 #include "plume_d3d11_swapchain.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -1069,7 +1070,7 @@ void D3D11CommandList::copyBuffer(const RenderBuffer *dstBuffer,
         reject("copyBuffer requires compatible D3D11 buffers of equal size and a DEFAULT/READBACK destination");
         return;
     }
-    trackUploadBuffer(src);
+    if (!trackUploadBuffer(src)) return;
     deferredContext->CopyResource(dst->resource.Get(), src->resource.Get());
 }
 
