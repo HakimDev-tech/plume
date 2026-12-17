@@ -222,17 +222,25 @@ void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
         uploadMapped = true;
         return uploadData.data();
     }
+    readbackMapLock = std::unique_lock<std::mutex>(context->immediateContextMutex);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     if (FAILED(context->immediateContext->Map(resource.Get(), subresource,
-                                               D3D11_MAP_READ, 0, &mapped)))
+                                               D3D11_MAP_READ, 0, &mapped))) {
+        readbackMapLock.unlock();
         return nullptr;
+    }
     return mapped.pData;
 }
 
 void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType == RenderHeapType::DEFAULT) return;
+    if (desc.heapType == RenderHeapType::READBACK) {
+        if (!readbackMapLock.owns_lock()) return;
+        context->immediateContext->Unmap(resource.Get(), subresource);
+        readbackMapLock.unlock();
+        return;
+    }
     std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     if (desc.heapType == RenderHeapType::UPLOAD) {
         if (!uploadMapped) return;
@@ -245,7 +253,6 @@ void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
         uploadMapped = false;
         return;
     }
-    context->immediateContext->Unmap(resource.Get(), subresource);
 }
 
 std::unique_ptr<RenderBufferFormattedView> D3D11Buffer::createBufferFormattedView(RenderFormat) {
