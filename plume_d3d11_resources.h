@@ -85,6 +85,7 @@ struct D3D11DescriptorSet final : RenderDescriptorSet {
     struct Entry {
         RenderDescriptorRangeType type = RenderDescriptorRangeType::UNKNOWN;
         UINT slot = 0;
+        UINT numConstants = 0;
         bool assigned = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shaderResource;
