@@ -22,6 +22,7 @@ struct D3D11Buffer final : RenderBuffer {
     // CPU mirror for upload buffers; needed by D3D11 UpdateSubresource uploads.
     std::vector<uint8_t> uploadData;
     bool uploadMapped = false;
+    uint64_t uploadVersion = 0;
     std::unique_lock<std::mutex> readbackMapLock;
     bool valid = false;
     std::string error;
