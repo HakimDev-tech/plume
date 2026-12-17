@@ -60,11 +60,13 @@ static bool runGraphicsPipelineSmoke(RenderDevice *device,
         pixelBytecode->GetBufferSize(), "PSMain", RenderShaderFormat::DXBC);
     auto target = device->createTexture(RenderTextureDesc::ColorTarget(
         64, 64, RenderFormat::R8G8B8A8_UNORM));
-    if (!vertexShader || !pixelShader || !target) return false;
+    auto depthTarget = device->createTexture(RenderTextureDesc::DepthTarget(
+        64, 64, RenderFormat::D32_FLOAT));
+    if (!vertexShader || !pixelShader || !target || !depthTarget) return false;
 
     const RenderTexture *attachments[] = { target.get() };
     auto framebuffer = device->createFramebuffer(
-        RenderFramebufferDesc(attachments, 1));
+        RenderFramebufferDesc(attachments, 1, depthTarget.get()));
     auto layout = device->createPipelineLayout(RenderPipelineLayoutDesc());
     if (!framebuffer || !layout) return false;
 
@@ -77,6 +79,10 @@ static bool runGraphicsPipelineSmoke(RenderDevice *device,
     pipelineDesc.pixelShader = pixelShader.get();
     pipelineDesc.renderTargetCount = 1;
     pipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
+    pipelineDesc.depthEnabled = true;
+    pipelineDesc.depthWriteEnabled = true;
+    pipelineDesc.depthFunction = RenderComparisonFunction::LESS_EQUAL;
+    pipelineDesc.depthTargetFormat = RenderFormat::D32_FLOAT;
     pipelineDesc.inputSlots = &inputSlot;
     pipelineDesc.inputSlotsCount = 1;
     pipelineDesc.inputElements = &inputElement;
@@ -102,6 +108,7 @@ static bool runGraphicsPipelineSmoke(RenderDevice *device,
     commands->begin();
     commands->setFramebuffer(framebuffer.get());
     commands->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+    commands->clearDepth(true, 1.0f);
     commands->setViewports(RenderViewport(0.0f, 0.0f, 64.0f, 64.0f));
     commands->setGraphicsPipelineLayout(layout.get());
     commands->setPipeline(pipeline.get());
