@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <windows.h>
 #include <d3d11_1.h>
@@ -225,8 +226,64 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         deferredContext->PSSetConstantBuffers(slot, 1, &buffer);
 }
 
-void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *, uint32_t) {
-    reject("setGraphicsDescriptorSet: descriptor-set resources are not implemented");
+void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorSet,
+                                                uint32_t setIndex) {
+    auto *native = dynamic_cast<D3D11DescriptorSet *>(descriptorSet);
+    if (!recording || !valid || !deferredContext || !activeGraphicsPipelineLayout ||
+        !native || !native->valid ||
+        setIndex >= activeGraphicsPipelineLayout->descriptorSetRanges.size()) {
+        reject("setGraphicsDescriptorSet requires a valid descriptor set and matching pipeline layout");
+        return;
+    }
+    const auto &expected = activeGraphicsPipelineLayout->descriptorSetRanges[setIndex];
+    if (expected.size() != native->ranges.size()) {
+        reject("descriptor set range count does not match active pipeline layout");
+        return;
+    }
+    for (size_t i = 0; i < expected.size(); ++i) {
+        if (expected[i].type != native->ranges[i].type ||
+            expected[i].binding != native->ranges[i].binding ||
+            expected[i].count != native->ranges[i].count) {
+            reject("descriptor set layout is incompatible with active pipeline layout");
+            return;
+        }
+    }
+    for (const auto &entry : native->entries) {
+        const UINT slot = entry.slot;
+        switch (entry.type) {
+        case RenderDescriptorRangeType::CONSTANT_BUFFER: {
+            ID3D11Buffer *buffer = entry.constantBuffer.Get();
+            deferredContext->VSSetConstantBuffers(slot, 1, &buffer);
+            deferredContext->GSSetConstantBuffers(slot, 1, &buffer);
+            deferredContext->PSSetConstantBuffers(slot, 1, &buffer);
+            break;
+        }
+        case RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER: {
+            ID3D11ShaderResourceView *view = entry.shaderResource.Get();
+            deferredContext->VSSetShaderResources(slot, 1, &view);
+            deferredContext->GSSetShaderResources(slot, 1, &view);
+            deferredContext->PSSetShaderResources(slot, 1, &view);
+            break;
+        }
+        case RenderDescriptorRangeType::TEXTURE: {
+            ID3D11ShaderResourceView *view = entry.shaderResource.Get();
+            deferredContext->VSSetShaderResources(slot, 1, &view);
+            deferredContext->GSSetShaderResources(slot, 1, &view);
+            deferredContext->PSSetShaderResources(slot, 1, &view);
+            break;
+        }
+        case RenderDescriptorRangeType::SAMPLER: {
+            ID3D11SamplerState *sampler = entry.sampler.Get();
+            deferredContext->VSSetSamplers(slot, 1, &sampler);
+            deferredContext->GSSetSamplers(slot, 1, &sampler);
+            deferredContext->PSSetSamplers(slot, 1, &sampler);
+            break;
+        }
+        default:
+            reject("descriptor set contains an unsupported D3D11 descriptor type");
+            return;
+        }
+    }
 }
 
 void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference,
