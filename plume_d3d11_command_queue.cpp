@@ -653,6 +653,7 @@ void D3D11CommandList::setVertexBuffers(uint32_t startSlot,
             reject("setVertexBuffers contains an invalid buffer/range");
             return;
         }
+        trackUploadBuffer(buffer);
         buffers[i] = buffer->resource.Get();
         offsets[i] = static_cast<UINT>(views[i].buffer.offset);
         bool found = false;
