@@ -278,20 +278,24 @@ void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
     return mapped.pData;
 }
 
-bool D3D11Buffer::flushUploadData() noexcept {
+bool D3D11Buffer::flushUploadData(ID3D11DeviceContext *recordingContext) noexcept {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType != RenderHeapType::UPLOAD ||
         uploadData.size() != desc.size) return false;
-    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    ID3D11DeviceContext *target = recordingContext
+        ? recordingContext : context->immediateContext.Get();
+    std::unique_lock<std::mutex> lock(context->immediateContextMutex, std::defer_lock);
+    if (target == context->immediateContext.Get()) lock.lock();
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (FAILED(context->immediateContext->Map(resource.Get(), 0,
+    if (FAILED(target->Map(resource.Get(), 0,
             D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
     std::memcpy(mapped.pData, uploadData.data(), uploadData.size());
-    context->immediateContext->Unmap(resource.Get(), 0);
+    target->Unmap(resource.Get(), 0);
     return true;
 }
 
-bool D3D11Buffer::flushConstantPage(uint32_t pageIndex) noexcept {
+bool D3D11Buffer::flushConstantPage(
+    uint32_t pageIndex, ID3D11DeviceContext *recordingContext) noexcept {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType != RenderHeapType::UPLOAD ||
         pageIndex >= constantPages.size() || uploadData.size() != desc.size)
@@ -300,12 +304,15 @@ bool D3D11Buffer::flushConstantPage(uint32_t pageIndex) noexcept {
     const uint64_t offset = static_cast<uint64_t>(pageIndex) * pageSize;
     const size_t byteCount = static_cast<size_t>(
         std::min<uint64_t>(pageSize, desc.size - offset));
-    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    ID3D11DeviceContext *target = recordingContext
+        ? recordingContext : context->immediateContext.Get();
+    std::unique_lock<std::mutex> lock(context->immediateContextMutex, std::defer_lock);
+    if (target == context->immediateContext.Get()) lock.lock();
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    if (FAILED(context->immediateContext->Map(constantPages[pageIndex].Get(), 0,
+    if (FAILED(target->Map(constantPages[pageIndex].Get(), 0,
             D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
     std::memcpy(mapped.pData, uploadData.data() + offset, byteCount);
-    context->immediateContext->Unmap(constantPages[pageIndex].Get(), 0);
+    target->Unmap(constantPages[pageIndex].Get(), 0);
     return true;
 }
 
