@@ -102,7 +102,7 @@ bool D3D11NativeSwapChain::resize() {
 bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
     if (!swapChain || !context || !width || !height) return false;
     releaseBackBuffers();
-    context->immediateContext->OMSetRenderTargets(0, nullptr, nullptr);
+    context->immediateContext->ClearState();
     context->immediateContext->Flush();
     if (FAILED(swapChain->ResizeBuffers(0, width, height, format, flags))) return false;
 
