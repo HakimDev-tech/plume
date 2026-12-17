@@ -102,7 +102,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     upload->unmap();
     commands->setGraphicsPipelineLayout(mainLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
-    commands->setGraphicsRootDescriptor(2, upload->at(0));
+    commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
     // Copy shaders: one logical texture index in push constants.
     const uint32_t copyTextureIndex = 0;
