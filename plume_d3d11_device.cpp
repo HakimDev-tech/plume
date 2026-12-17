@@ -98,7 +98,7 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
         result.immediateContext.Reset();
         result.featureLevel = D3D_FEATURE_LEVEL_9_1;
         const D3D_DRIVER_TYPE driverType = adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
-        HRESULT createResult = D3D11CreateDevice(adapter, driverType, nullptr, 0,
+        HRESULT createResult = D3D11CreateDevice(adapter, driverType, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             levels.data(), static_cast<UINT>(levels.size()), D3D11_SDK_VERSION,
             &result.device, &result.featureLevel, &result.immediateContext);
         if (createResult == E_INVALIDARG) {
@@ -127,7 +127,7 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
 
     if (FAILED(hr) && allowWarp) {
         result.adapter.Reset();
-        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             levels.data(), static_cast<UINT>(levels.size()), D3D11_SDK_VERSION,
             &result.device, &result.featureLevel, &result.immediateContext);
         if (hr == E_INVALIDARG) {
