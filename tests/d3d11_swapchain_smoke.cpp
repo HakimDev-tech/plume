@@ -2,6 +2,7 @@
 // A desktop HWND/DXGI swapchain is intentionally tested separately because
 // hosted Windows CI runners do not guarantee an interactive desktop session.
 #include "plume_d3d11_render_device.h"
+#include "plume_d3d11_command_queue.h"
 
 #include <cstdio>
 #include <cstring>
@@ -34,7 +35,13 @@ int main() {
     auto readbackBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(64));
     auto copyQueue = device->createCommandQueue(RenderCommandListType::COPY);
     auto copyFence = device->createCommandFence();
-    if (!uploadBuffer || !defaultBuffer || !readbackBuffer || !copyQueue || !copyFence)
+    auto textureUpload = device->createBuffer(RenderBufferDesc::UploadBuffer(64));
+    auto uploadTexture = device->createTexture(RenderTextureDesc::Texture2D(
+        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto copiedTexture = device->createTexture(RenderTextureDesc::Texture2D(
+        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    if (!uploadBuffer || !defaultBuffer || !readbackBuffer || !copyQueue || !copyFence ||
+        !textureUpload || !uploadTexture || !copiedTexture)
         return 26;
     uint8_t expected[64] = {};
     for (uint32_t i = 0; i < sizeof(expected); ++i) expected[i] = static_cast<uint8_t>(i * 3u + 1u);
@@ -59,7 +66,14 @@ int main() {
     copyCommands->begin();
     copyCommands->copyBufferRegion(defaultBuffer->at(0), uploadBuffer->at(0), sizeof(expected));
     copyCommands->copyBufferRegion(readbackBuffer->at(0), defaultBuffer->at(0), sizeof(expected));
+    copyCommands->copyTextureRegion(
+        RenderTextureCopyLocation::Subresource(uploadTexture.get(), 0),
+        RenderTextureCopyLocation::PlacedFootprint(textureUpload.get(),
+            RenderFormat::R8G8B8A8_UNORM, 4, 4, 1, 4, 0));
+    copyCommands->copyTexture(copiedTexture.get(), uploadTexture.get());
     copyCommands->end();
+    auto *nativeCopyCommands = dynamic_cast<D3D11CommandList *>(copyCommands.get());
+    if (!nativeCopyCommands || !nativeCopyCommands->isExecutable()) return 34;
     const RenderCommandList *copyList = copyCommands.get();
     copyQueue->executeCommandLists(&copyList, 1, nullptr, 0, nullptr, 0, copyFence.get());
     copyQueue->waitForCommandFence(copyFence.get());
