@@ -17,7 +17,8 @@ static int fail(int code, const char *stage) {
 
 static bool runBindlessRemapSmoke(RenderDevice *device,
                                   RenderCommandQueue *queue,
-                                  RenderCommandFence *fence) {
+                                  RenderCommandFence *fence,
+                                  RenderQueryPool *timestamps) {
     RenderDescriptorRange textureRange(
         RenderDescriptorRangeType::TEXTURE, 0, 16);
     RenderDescriptorRange samplerRange(
@@ -124,9 +125,49 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
             native ? native->getError().c_str() : "command-list type mismatch");
         return false;
     }
+    commands->resetQueryPool(timestamps, 0, 2);
+    commands->writeTimestamp(timestamps, 0);
+    commands->writeTimestamp(timestamps, 1);
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
+    timestamps->queryResults();
+    return true;
+}
+
+static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
+    auto copyQueue = device->createCommandQueue(RenderCommandListType::COPY);
+    auto upload = device->createBuffer(RenderBufferDesc::UploadBuffer(256));
+    auto destination = device->createBuffer(RenderBufferDesc::DefaultBuffer(256));
+    auto sourceTexture = device->createTexture(RenderTextureDesc::Texture2D(
+        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto destinationTexture = device->createTexture(RenderTextureDesc::Texture2D(
+        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    if (!copyQueue || !upload || !destination ||
+        !sourceTexture || !destinationTexture) return false;
+
+    auto *bytes = static_cast<uint8_t *>(upload->map());
+    if (!bytes) return false;
+    for (uint32_t i = 0; i < 256; ++i) bytes[i] = static_cast<uint8_t>(i);
+    upload->unmap();
+
+    auto commands = copyQueue->createCommandList();
+    if (!commands) return false;
+    commands->begin();
+    commands->copyBuffer(destination.get(), upload.get());
+    commands->copyBufferRegion(destination->at(64), upload->at(0), 64);
+    commands->copyTexture(destinationTexture.get(), sourceTexture.get());
+    commands->end();
+
+    auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
+    if (!native || !native->isExecutable()) {
+        std::fprintf(stderr, "Copy queue smoke: %s\\n",
+            native ? native->getError().c_str() : "command-list type mismatch");
+        return false;
+    }
+    const RenderCommandList *list = commands.get();
+    copyQueue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
+    copyQueue->waitForCommandFence(fence);
     return true;
 }
 
@@ -139,8 +180,10 @@ int main() {
     auto fence = device->createCommandFence();
     auto timestamps = device->createQueryPool(2);
     if (!queue || !fence || !timestamps) return fail(21, "create direct queue/fence/query pool");
-    if (!runBindlessRemapSmoke(device.get(), queue.get(), fence.get()))
+    if (!runBindlessRemapSmoke(device.get(), queue.get(), fence.get(), timestamps.get()))
         return fail(47, "main/gamma/copy/ImGui bindless descriptor remapping");
+    if (!runCopyQueueSmoke(device.get(), fence.get()))
+        return fail(48, "COPY queue buffer/texture transfers");
 
     auto target = device->createTexture(
         RenderTextureDesc::ColorTarget(320, 240, RenderFormat::R8G8B8A8_UNORM));
