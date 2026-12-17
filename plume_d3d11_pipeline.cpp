@@ -112,6 +112,9 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
         const auto &range = desc.pushConstantRanges[i];
         if (!range.size || range.offset != 0 || (range.size & 3) ||
             range.binding >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT ||
+            !(range.stageFlags & (RenderShaderStageFlag::VERTEX |
+                                  RenderShaderStageFlag::GEOMETRY |
+                                  RenderShaderStageFlag::PIXEL)) ||
             (range.stageFlags & ~(RenderShaderStageFlag::VERTEX |
                                   RenderShaderStageFlag::GEOMETRY |
                                   RenderShaderStageFlag::PIXEL))) {
