@@ -55,6 +55,23 @@ DXGI_FORMAT depthViewFormat(RenderFormat format) {
 
 DXGI_FORMAT D3D11ToDXGIFormat(RenderFormat format) noexcept {
     switch (format) {
+    case RenderFormat::R32G32B32A32_TYPELESS: return DXGI_FORMAT_R32G32B32A32_TYPELESS;
+    case RenderFormat::R32G32B32_TYPELESS: return DXGI_FORMAT_R32G32B32_TYPELESS;
+    case RenderFormat::R16G16B16A16_TYPELESS: return DXGI_FORMAT_R16G16B16A16_TYPELESS;
+    case RenderFormat::R32G32_TYPELESS: return DXGI_FORMAT_R32G32_TYPELESS;
+    case RenderFormat::R8G8B8A8_TYPELESS: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    case RenderFormat::R16G16_TYPELESS: return DXGI_FORMAT_R16G16_TYPELESS;
+    case RenderFormat::R32_TYPELESS: return DXGI_FORMAT_R32_TYPELESS;
+    case RenderFormat::R8G8_TYPELESS: return DXGI_FORMAT_R8G8_TYPELESS;
+    case RenderFormat::R16_TYPELESS: return DXGI_FORMAT_R16_TYPELESS;
+    case RenderFormat::R8_TYPELESS: return DXGI_FORMAT_R8_TYPELESS;
+    case RenderFormat::BC1_TYPELESS: return DXGI_FORMAT_BC1_TYPELESS;
+    case RenderFormat::BC2_TYPELESS: return DXGI_FORMAT_BC2_TYPELESS;
+    case RenderFormat::BC3_TYPELESS: return DXGI_FORMAT_BC3_TYPELESS;
+    case RenderFormat::BC4_TYPELESS: return DXGI_FORMAT_BC4_TYPELESS;
+    case RenderFormat::BC5_TYPELESS: return DXGI_FORMAT_BC5_TYPELESS;
+    case RenderFormat::BC6H_TYPELESS: return DXGI_FORMAT_BC6H_TYPELESS;
+    case RenderFormat::BC7_TYPELESS: return DXGI_FORMAT_BC7_TYPELESS;
     case RenderFormat::R32G32B32A32_FLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case RenderFormat::R32G32B32A32_UINT: return DXGI_FORMAT_R32G32B32A32_UINT;
     case RenderFormat::R32G32B32A32_SINT: return DXGI_FORMAT_R32G32B32A32_SINT;
