@@ -150,7 +150,7 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
 
 D3D11GraphicsPipeline::D3D11GraphicsPipeline(
     D3D11DeviceContext *ctx, const RenderGraphicsPipelineDesc &desc)
-    : context(ctx), stencilReference(desc.stencilReference),
+    : context(ctx), pipelineLayout(dynamic_cast<const D3D11PipelineLayout *>(desc.pipelineLayout)), stencilReference(desc.stencilReference),
       topology(::plume::topology(desc.primitiveTopology)) {
     auto *layout = dynamic_cast<const D3D11PipelineLayout *>(desc.pipelineLayout);
     if (!context || !context->isValid() || !desc.vertexShader || !layout || !layout->valid ||
@@ -162,6 +162,8 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
     }
     if (desc.logicOpEnabled || desc.dynamicDepthBiasEnabled ||
         desc.multisampling.sampleLocationsEnabled ||
+        desc.cullMode == RenderCullMode::UNKNOWN ||
+        desc.frontFace == RenderFrontFace::UNKNOWN ||
         desc.primitiveTopology == RenderPrimitiveTopology::TRIANGLE_FAN ||
         topology == D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) {
         error = "Graphics pipeline requests a feature not supported by this D3D11 implementation.";
@@ -191,6 +193,18 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
         if (FAILED(hr)) { error = "CreatePixelShader failed."; return; }
     }
 
+    for (uint32_t i = 0; i < desc.renderTargetCount; ++i) {
+        if (D3D11ToDXGIFormat(desc.renderTargetFormat[i]) == DXGI_FORMAT_UNKNOWN) {
+            error = "Graphics pipeline contains an unsupported render-target format.";
+            return;
+        }
+    }
+    if (desc.depthEnabled && desc.depthTargetFormat != RenderFormat::UNKNOWN &&
+        depthViewFormat(desc.depthTargetFormat) == DXGI_FORMAT_UNKNOWN) {
+        error = "Graphics pipeline contains an unsupported depth format.";
+        return;
+    }
+
     if (desc.inputElementsCount) {
         std::vector<D3D11_INPUT_ELEMENT_DESC> elements;
         elements.reserve(desc.inputElementsCount);
@@ -203,13 +217,20 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
             }
             elements.push_back({src.semanticName, src.semanticIndex, format,
                 src.slotIndex, src.alignedByteOffset, D3D11_INPUT_PER_VERTEX_DATA, 0});
+            bool inputSlotFound = false;
             for (uint32_t j = 0; j < desc.inputSlotsCount; ++j) {
-                if (desc.inputSlots[j].index == src.slotIndex &&
-                    desc.inputSlots[j].classification == RenderInputSlotClassification::PER_INSTANCE_DATA) {
+                if (desc.inputSlots[j].index == src.slotIndex) {
+                    inputSlotFound = true;
+                    if (desc.inputSlots[j].classification == RenderInputSlotClassification::PER_INSTANCE_DATA) {
                     elements.back().InputSlotClass = D3D11_INPUT_PER_INSTANCE_DATA;
                     elements.back().InstanceDataStepRate = 1;
+                    }
                     break;
                 }
+            }
+            if (!inputSlotFound) {
+                error = "Input element references a missing input slot.";
+                return;
             }
         }
         hr = context->device->CreateInputLayout(elements.data(),
