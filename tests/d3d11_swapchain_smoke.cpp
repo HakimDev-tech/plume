@@ -107,6 +107,63 @@ int main() {
     if (!values || timestamps->getCount() != 2 ||
         !values[0] || !values[1] || values[1] < values[0]) return fail(30, "timestamp query results invalid");
 
-    std::puts("D3D11 WARP offscreen render and timestamp smoke test completed.");
+    // A hidden HWND lets hosted Windows runners exercise the DXGI wrapper
+    // when their window station permits swapchains. Headless sessions may
+    // reject CreateSwapChainForHwnd; that is reported as a skip, not a false pass.
+    const HINSTANCE instance = GetModuleHandleA(nullptr);
+    const char *className = "PlumeD3D11WarpSmokeWindow";
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = instance;
+    windowClass.lpszClassName = className;
+    if (RegisterClassA(&windowClass) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+        HWND window = CreateWindowExA(0, className, "Plume D3D11 WARP smoke",
+            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+            nullptr, nullptr, instance, nullptr);
+        if (window) {
+            auto swapChain = queue->createSwapChain(
+                RenderSwapChainDesc(window, RenderFormat::R8G8B8A8_UNORM, 2));
+            if (swapChain) {
+                uint32_t imageIndex = 0;
+                if (!swapChain->acquireTexture(nullptr, &imageIndex))
+                    return fail(40, "acquire DXGI swapchain image");
+                const RenderTexture *backbuffer = swapChain->getTexture(imageIndex);
+                if (!backbuffer) return fail(41, "get DXGI swapchain backbuffer");
+                const RenderTexture *backbuffers[] = { backbuffer };
+                auto swapFramebuffer = device->createFramebuffer(
+                    RenderFramebufferDesc(backbuffers, 1));
+                if (!swapFramebuffer) return fail(42, "create DXGI swapchain framebuffer");
+                auto presentCommands = queue->createCommandList();
+                if (!presentCommands) return fail(43, "create DXGI present command list");
+                presentCommands->begin();
+                presentCommands->setFramebuffer(swapFramebuffer.get());
+                presentCommands->clearColor(0, RenderColor(0.1f, 0.2f, 0.3f, 1.0f));
+                presentCommands->end();
+                auto *nativePresentCommands =
+                    dynamic_cast<D3D11CommandList *>(presentCommands.get());
+                if (!nativePresentCommands || !nativePresentCommands->isExecutable())
+                    return fail(44, nativePresentCommands
+                        ? nativePresentCommands->getError().c_str()
+                        : "DXGI present command-list type mismatch");
+                const RenderCommandList *presentList = presentCommands.get();
+                queue->executeCommandLists(&presentList, 1, nullptr, 0, nullptr, 0, fence.get());
+                queue->waitForCommandFence(fence.get());
+                if (!swapChain->present(imageIndex, nullptr, 0))
+                    return fail(45, "present DXGI swapchain image");
+
+                SetWindowPos(window, nullptr, 0, 0, 480, 360,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                if (swapChain->needsResize() && !swapChain->resize())
+                    return fail(46, "resize DXGI swapchain");
+                swapChain->wait();
+            } else {
+                std::puts("DXGI swapchain smoke skipped: this Windows runner has no usable HWND swapchain session.");
+            }
+            DestroyWindow(window);
+        }
+        UnregisterClassA(className, instance);
+    }
+
+    std::puts("D3D11 WARP offscreen render, copies, timestamp and optional DXGI smoke test completed.");
     return 0;
 }
