@@ -18,6 +18,9 @@ struct D3D11Buffer final : RenderBuffer {
     D3D11DeviceContext *context = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Buffer> resource;
     RenderBufferDesc desc;
+    // CPU mirror for upload buffers; needed by D3D11 UpdateSubresource uploads.
+    std::vector<uint8_t> uploadData;
+    bool uploadMapped = false;
     bool valid = false;
     std::string error;
 
