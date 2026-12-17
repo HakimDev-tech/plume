@@ -198,6 +198,11 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         native.MiscFlags |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
     }
 
+    if (desc.heapType == RenderHeapType::UPLOAD) {
+        uploadData.resize(static_cast<size_t>(desc.size));
+        if (initialData) std::memcpy(uploadData.data(), initialData, uploadData.size());
+    }
+
     D3D11_SUBRESOURCE_DATA data = {};
     data.pSysMem = initialData;
     const HRESULT hr = context->device->CreateBuffer(&native, initialData ? &data : nullptr, &resource);
@@ -212,18 +217,35 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
 void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType == RenderHeapType::DEFAULT) return nullptr;
+    if (desc.heapType == RenderHeapType::UPLOAD) {
+        if (uploadMapped || uploadData.size() != desc.size) return nullptr;
+        uploadMapped = true;
+        return uploadData.data();
+    }
     D3D11_MAPPED_SUBRESOURCE mapped = {};
-    const D3D11_MAP mode = (desc.heapType == RenderHeapType::READBACK)
-        ? D3D11_MAP_READ : D3D11_MAP_WRITE_DISCARD;
-    if (FAILED(context->immediateContext->Map(resource.Get(), subresource, mode, 0, &mapped)))
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    if (FAILED(context->immediateContext->Map(resource.Get(), subresource,
+                                               D3D11_MAP_READ, 0, &mapped)))
         return nullptr;
     return mapped.pData;
 }
 
 void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
-    if (valid && context && context->immediateContext &&
-        desc.heapType != RenderHeapType::DEFAULT)
-        context->immediateContext->Unmap(resource.Get(), subresource);
+    if (!valid || !context || !context->immediateContext ||
+        desc.heapType == RenderHeapType::DEFAULT) return;
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    if (desc.heapType == RenderHeapType::UPLOAD) {
+        if (!uploadMapped) return;
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (SUCCEEDED(context->immediateContext->Map(resource.Get(), subresource,
+                D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            std::memcpy(mapped.pData, uploadData.data(), uploadData.size());
+            context->immediateContext->Unmap(resource.Get(), subresource);
+        }
+        uploadMapped = false;
+        return;
+    }
+    context->immediateContext->Unmap(resource.Get(), subresource);
 }
 
 std::unique_ptr<RenderBufferFormattedView> D3D11Buffer::createBufferFormattedView(RenderFormat) {
