@@ -607,9 +607,9 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
         boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[1] &&
         boundGraphicsDescriptorSets[2] && boundGraphicsDescriptorSets[3] &&
-        boundGraphicsDescriptorSets[0] == boundGraphicsDescriptorSets[1] &&
-        boundGraphicsDescriptorSets[1] == boundGraphicsDescriptorSets[2] &&
         boundGraphicsDescriptorSets[0]->boundless &&
+        boundGraphicsDescriptorSets[1]->boundless &&
+        boundGraphicsDescriptorSets[2]->boundless &&
         boundGraphicsDescriptorSets[3]->boundless &&
         buffer->desc.heapType == RenderHeapType::UPLOAD &&
         reference.offset <= buffer->uploadData.size() &&
@@ -617,11 +617,14 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         SharedConstantsLayout constants = {};
         std::memcpy(&constants, buffer->uploadData.data() + reference.offset,
                     sizeof(constants));
-        auto *textureSet = boundGraphicsDescriptorSets[0];
+        auto *texture2DSet = boundGraphicsDescriptorSets[0];
+        auto *texture3DSet = boundGraphicsDescriptorSets[1];
+        auto *textureCubeSet = boundGraphicsDescriptorSets[2];
         auto *samplerSet = boundGraphicsDescriptorSets[3];
-        auto bindTexture = [&](uint32_t logicalIndex, UINT slot) -> bool {
-            if (logicalIndex >= textureSet->entries.size()) return false;
-            const auto &entry = textureSet->entries[logicalIndex];
+        auto bindTexture = [&](D3D11DescriptorSet *set,
+                               uint32_t logicalIndex, UINT slot) -> bool {
+            if (!set || logicalIndex >= set->entries.size()) return false;
+            const auto &entry = set->entries[logicalIndex];
             if (!entry.assigned || !entry.shaderResource) return false;
             ID3D11ShaderResourceView *view = entry.shaderResource.Get();
             deferredContext->VSSetShaderResources(slot, 1, &view);
@@ -640,9 +643,9 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
             return true;
         };
         for (uint32_t i = 0; i < 16; ++i) {
-            if (!bindTexture(constants.texture2DIndices[i], i) ||
-                !bindTexture(constants.texture3DIndices[i], 16u + i) ||
-                !bindTexture(constants.textureCubeIndices[i], 32u + i) ||
+            if (!bindTexture(texture2DSet, constants.texture2DIndices[i], i) ||
+                !bindTexture(texture3DSet, constants.texture3DIndices[i], 16u + i) ||
+                !bindTexture(textureCubeSet, constants.textureCubeIndices[i], 32u + i) ||
                 !bindSampler(constants.samplerIndices[i], i)) {
                 reject("SharedConstants references an unassigned logical texture or sampler descriptor");
                 return;
