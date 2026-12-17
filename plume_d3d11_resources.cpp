@@ -136,6 +136,9 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         native.Usage = D3D11_USAGE_DEFAULT;
         break;
     case RenderHeapType::UPLOAD:
+        native.Usage = D3D11_USAGE_DYNAMIC;
+        native.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        break;
     case RenderHeapType::GPU_UPLOAD:
         error = "GPU_UPLOAD heaps have no D3D11 equivalent.";
         return;
