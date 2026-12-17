@@ -1,6 +1,7 @@
 #include "plume_d3d11_swapchain.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace plume {
 
@@ -55,7 +56,26 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
         hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
                                                &desc, nullptr, nullptr, &swapChain);
     }
+    // Some WARP/hosted desktop combinations advertise tearing but reject
+    // ALLOW_TEARING for HWND swapchains. Retry both flip effects without the
+    // optional flag before declaring the window session unavailable.
+    if (FAILED(hr) && flags != 0) {
+        flags = 0;
+        allowTearing = false;
+        desc.Flags = 0;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
+                                               &desc, nullptr, nullptr, &swapChain);
+        if (FAILED(hr)) {
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
+                                                   &desc, nullptr, nullptr, &swapChain);
+        }
+    }
     if (FAILED(hr)) {
+        std::fprintf(stderr,
+            "D3D11 DXGI CreateSwapChainForHwnd failed (HRESULT=0x%08lX).\\n",
+            static_cast<unsigned long>(hr));
         context = nullptr;
         window = nullptr;
         return false;
