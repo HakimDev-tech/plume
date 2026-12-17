@@ -732,6 +732,7 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
         }
         entry.constantBuffer = native->resource;
         entry.numConstants = static_cast<UINT>(size / 16);
+        entry.fullBufferRange = size == native->desc.size;
         entry.assigned = true;
         error.clear();
         return;
