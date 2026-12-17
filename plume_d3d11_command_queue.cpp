@@ -108,27 +108,12 @@ void D3D11CommandList::barriers(
     // the resource-binding implementation, which is not part of this slice.
 }
 
-void D3D11CommandList::drawInstanced(
-    uint32_t vertexCountPerInstance, uint32_t instanceCount,
-    uint32_t startVertexLocation, uint32_t startInstanceLocation) {
-    if (!recording || !valid || !deferredContext) {
-        reject("DrawInstanced outside recording");
-        return;
-    }
-    deferredContext->DrawInstanced(vertexCountPerInstance, instanceCount,
-                                   startVertexLocation, startInstanceLocation);
+void D3D11CommandList::drawInstanced(uint32_t, uint32_t, uint32_t, uint32_t) {
+    reject("drawInstanced (graphics pipeline and resource binding are not implemented)");
 }
 
-void D3D11CommandList::drawIndexedInstanced(
-    uint32_t indexCountPerInstance, uint32_t instanceCount,
-    uint32_t startIndexLocation, int32_t baseVertexLocation,
-    uint32_t startInstanceLocation) {
-    if (!recording || !valid || !deferredContext) {
-        reject("DrawIndexedInstanced outside recording");
-        return;
-    }
-    deferredContext->DrawIndexedInstanced(indexCountPerInstance, instanceCount,
-        startIndexLocation, baseVertexLocation, startInstanceLocation);
+void D3D11CommandList::drawIndexedInstanced(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) {
+    reject("drawIndexedInstanced (graphics pipeline and resource binding are not implemented)");
 }
 
 #define PLUME_D3D11_REJECT0(method) \
@@ -268,8 +253,8 @@ void D3D11CommandQueue::executeCommandLists(
     };
     for (size_t i = 0; i < signals.size(); ++i) {
         if (!canSignal(signals[i]) ||
-            std::find(signals.begin(), signals.begin() + static_cast<ptrdiff_t>(i), signals[i]) !=
-                signals.begin() + static_cast<ptrdiff_t>(i)) {
+            std::find(signals.begin(), signals.begin() + i, signals[i]) !=
+                signals.begin() + i) {
             reportError("executeCommandLists rejected: signal semaphore is still pending or duplicated.");
             return;
         }
