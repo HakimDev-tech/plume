@@ -319,6 +319,10 @@ bool D3D11RenderSwapChain::acquireTexture(
     if (signalSemaphore) {
         auto *sync = dynamic_cast<D3D11EventSync *>(signalSemaphore);
         if (!sync) return false;
+        // Event queries are issued on the immediate context. Serialize this
+        // signal/wait pair with queue submission, presentation, and other
+        // swapchain operations using the same device context.
+        std::lock_guard<std::mutex> lock(context->immediateContextMutex);
         if (sync->isSubmitted() && !sync->wait(context->immediateContext.Get()))
             return false;
         if (!sync->signal(context->immediateContext.Get())) return false;
