@@ -5,6 +5,8 @@
 #include "plume_d3d11_command_queue.h"
 
 #include <cstdio>
+#include <array>
+#include <vector>
 #include <cmath>
 #include <cstring>
 #include <d3dcompiler.h>
@@ -201,6 +203,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     auto textures3D = device->createDescriptorSet(textureSetDesc);
     auto texturesCube = device->createDescriptorSet(textureSetDesc);
     auto samplers = device->createDescriptorSet(samplerSetDesc);
+    auto replacementSamplers = device->createDescriptorSet(samplerSetDesc);
     auto texture2D = device->createTexture(RenderTextureDesc::ColorTarget(
         4, 4, RenderFormat::R8G8B8A8_UNORM,
         RenderMultisampling(RenderSampleCount::COUNT_4)));
@@ -218,7 +221,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         65536, RenderBufferFlag::CONSTANT |
                RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
     if (!mainLayout || !uiLayout || !textures2D || !textures3D ||
-        !texturesCube || !samplers || !texture2D || !texture3D ||
+        !texturesCube || !samplers || !replacementSamplers || !texture2D || !texture3D ||
         !textureCube || !cubeView || !sampler || !upload) return false;
 
     // Exercise the exact MSAA resolve binding shape: a Texture2DMS SRV is
@@ -291,15 +294,35 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     constexpr uint32_t logicalTextureIndex = 12345;
     constexpr uint32_t logicalTexture3DIndex = 23456;
     constexpr uint32_t logicalTextureCubeIndex = 34567;
-    constexpr uint32_t logicalSamplerIndex = 543;
+    constexpr uint32_t logicalSamplerBase = 100;
+    constexpr uint32_t replacementSamplerBase = 200;
+    std::array<std::unique_ptr<RenderSampler>, 16> samplerObjects = {};
+    std::array<std::unique_ptr<RenderSampler>, 16> replacementSamplerObjects = {};
+    for (uint32_t i = 0; i < 16; ++i) {
+        RenderSamplerDesc firstDesc;
+        firstDesc.minFilter = (i & 1u) ? RenderFilter::NEAREST : RenderFilter::LINEAR;
+        firstDesc.magFilter = (i & 1u) ? RenderFilter::LINEAR : RenderFilter::NEAREST;
+        firstDesc.addressU = static_cast<RenderTextureAddressMode>(
+            static_cast<uint32_t>(RenderTextureAddressMode::WRAP) + (i % 4u));
+        RenderSamplerDesc secondDesc;
+        secondDesc.minFilter = (i & 1u) ? RenderFilter::LINEAR : RenderFilter::NEAREST;
+        secondDesc.magFilter = (i & 1u) ? RenderFilter::NEAREST : RenderFilter::LINEAR;
+        secondDesc.addressU = static_cast<RenderTextureAddressMode>(
+            static_cast<uint32_t>(RenderTextureAddressMode::MIRROR) + (i % 4u));
+        samplerObjects[i] = device->createSampler(firstDesc);
+        replacementSamplerObjects[i] = device->createSampler(secondDesc);
+        if (!samplerObjects[i] || !replacementSamplerObjects[i]) return false;
+        samplers->setSampler(logicalSamplerBase + i, samplerObjects[i].get());
+        replacementSamplers->setSampler(replacementSamplerBase + i,
+                                        replacementSamplerObjects[i].get());
+    }
     textures2D->setTexture(0, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures2D->setTexture(logicalTextureIndex, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures3D->setTexture(0, texture3D.get(), RenderTextureLayout::SHADER_READ);
     textures3D->setTexture(logicalTexture3DIndex, texture3D.get(), RenderTextureLayout::SHADER_READ);
     texturesCube->setTexture(0, textureCube.get(), RenderTextureLayout::SHADER_READ, cubeView.get());
     texturesCube->setTexture(logicalTextureCubeIndex, textureCube.get(), RenderTextureLayout::SHADER_READ, cubeView.get());
-    samplers->setSampler(0, sampler.get());
-    samplers->setSampler(logicalSamplerIndex, sampler.get());
+
 
     struct SharedConstants {
         uint32_t texture2DIndices[16];
@@ -328,7 +351,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     shared.texture2DIndices[0] = logicalTextureIndex;
     shared.texture3DIndices[0] = logicalTexture3DIndex;
     shared.textureCubeIndices[0] = logicalTextureCubeIndex;
-    shared.samplerIndices[0] = logicalSamplerIndex;
+    for (uint32_t i = 0; i < 16; ++i)
+        shared.samplerIndices[i] = replacementSamplerBase + i;
     std::memcpy(memory, &shared, sizeof(shared));
     upload->unmap();
 
@@ -341,7 +365,11 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsDescriptorSet(textures3D.get(), 1);
     commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
+    // Rebind the sampler table before root-descriptor remapping. The replacement
+    // table must supply all sixteen physical slots, not stale objects from the
+    // first table.
     commands->setGraphicsDescriptorSet(samplers.get(), 3);
+    commands->setGraphicsDescriptorSet(replacementSamplers.get(), 3);
     commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
     // Gamma correction: one texture table and a compact 32-byte CBV.
@@ -419,6 +447,30 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
+
+    // Inspect the immediate-context sampler bindings after command-list
+    // execution. This verifies actual COM objects in physical slots 0..15,
+    // including descriptor-set replacement before SharedConstants remapping.
+    {
+        auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
+        if (!nativeDevice) return false;
+        std::array<Microsoft::WRL::ComPtr<ID3D11SamplerState>, 16> boundSamplers = {};
+        {
+            std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
+            ID3D11SamplerState *rawSamplers[16] = {};
+            nativeDevice->context.immediateContext->PSGetSamplers(0, 16, rawSamplers);
+            for (uint32_t i = 0; i < 16; ++i)
+                boundSamplers[i].Attach(rawSamplers[i]);
+        }
+        for (uint32_t i = 0; i < 16; ++i) {
+            auto *expectedSampler = dynamic_cast<D3D11Sampler *>(replacementSamplerObjects[i].get());
+            if (!expectedSampler || !expectedSampler->state ||
+                boundSamplers[i].Get() != expectedSampler->state.Get()) {
+                std::fprintf(stderr, "Sampler remap mismatch at physical slot %u\\n", i);
+                return false;
+            }
+        }
+    }
 
     // Verify the resolved pixel through a staging texture.
     auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
