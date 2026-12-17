@@ -152,7 +152,8 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
     D3D11DeviceContext *ctx, const RenderGraphicsPipelineDesc &desc)
     : context(ctx), stencilReference(desc.stencilReference),
       topology(::plume::topology(desc.primitiveTopology)) {
-    if (!context || !context->isValid() || !desc.vertexShader ||
+    auto *layout = dynamic_cast<const D3D11PipelineLayout *>(desc.pipelineLayout);
+    if (!context || !context->isValid() || !desc.vertexShader || !layout || !layout->valid ||
         desc.renderTargetCount > RenderGraphicsPipelineDesc::MaxRenderTargets ||
         (desc.inputSlotsCount && !desc.inputSlots) ||
         (desc.inputElementsCount && !desc.inputElements)) {
