@@ -32,7 +32,12 @@ struct D3D11CommandList final : RenderCommandList {
     std::vector<std::vector<uint8_t>> graphicsPushConstantData;
     D3D11DescriptorSet *boundGraphicsDescriptorSets[4] = {};
     Microsoft::WRL::ComPtr<ID3D11Buffer> remappedSharedConstantBuffer;
-    std::vector<D3D11Buffer *> uploadBuffers;
+    struct UploadBufferUse {
+        D3D11Buffer *buffer = nullptr;
+        bool flushPrimary = false;
+        std::vector<uint32_t> constantPages;
+    };
+    std::vector<UploadBufferUse> uploadBuffers;
 
     explicit D3D11CommandList(D3D11CommandQueue *queue);
     ~D3D11CommandList() override = default;
@@ -83,6 +88,7 @@ struct D3D11CommandList final : RenderCommandList {
 private:
     void reject(const std::string &operation) noexcept;
     void trackUploadBuffer(const D3D11Buffer *buffer);
+    void trackConstantPage(const D3D11Buffer *buffer, uint32_t pageIndex);
 };
 
 struct D3D11CommandQueue final : RenderCommandQueue {
