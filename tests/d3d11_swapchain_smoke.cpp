@@ -322,6 +322,28 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
+
+    // The copy/MSAA push-constant path must materialize its logical texture
+    // descriptor at physical t0 even when all four bindless sets are attached.
+    auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
+    auto *nativeTextureSet = dynamic_cast<D3D11DescriptorSet *>(textures2D.get());
+    if (!nativeDevice || !nativeTextureSet ||
+        logicalTextureIndex >= nativeTextureSet->entries.size()) return false;
+    ID3D11ShaderResourceView *rawBoundView = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
+        nativeDevice->context.immediateContext->PSGetShaderResources(
+            0, 1, &rawBoundView);
+    }
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> boundView;
+    boundView.Attach(rawBoundView);
+    if (boundView.Get() !=
+        nativeTextureSet->entries[logicalTextureIndex].shaderResource.Get()) {
+        std::fprintf(stderr,
+            "Bindless remap smoke: copy source was not bound at physical t0\\n");
+        return false;
+    }
+
     timestamps->queryResults();
     const uint64_t *timestampResults = timestamps->getResults();
     return timestampResults && (timestampResults[0] != 0 || timestampResults[1] != 0);
