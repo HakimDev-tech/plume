@@ -125,13 +125,16 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
     }
     for (uint32_t i = 0; i < desc.rootDescriptorDescsCount; ++i) {
         const auto &root = desc.rootDescriptorDescs[i];
+        // XenosRecomp emits CBVs in space4; the SM5 DXBC transform removes
+        // that space, so map it to D3D11's single CBV register namespace.
         if (root.type != RenderRootDescriptorType::CONSTANT_BUFFER ||
-            root.registerSpace != 0 ||
+            (root.registerSpace != 0 && root.registerSpace != 4) ||
             root.shaderRegister >= D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT) {
-            error = "D3D11 supports only register-space-zero CBV root descriptors in this implementation.";
+            error = "D3D11 CBV root descriptors support logical register spaces 0 and 4.";
             return;
         }
         rootDescriptors.push_back(root);
+        rootDescriptors.back().registerSpace = 0;
     }
     if (desc.descriptorSetDescsCount && !desc.descriptorSetDescs) {
         error = "Pipeline layout has descriptor-set count but no descriptor-set descriptions.";
