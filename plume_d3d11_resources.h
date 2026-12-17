@@ -65,6 +65,7 @@ struct D3D11Framebuffer final : RenderFramebuffer {
     std::vector<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>> colorViews;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depthView;
     bool depthReadOnly = false;
+    RenderFormat depthFormat = RenderFormat::UNKNOWN;
     bool valid = false;
     std::string error;
 
