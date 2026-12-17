@@ -207,8 +207,12 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
     // D3D11 forbids combining CONSTANT_BUFFER with vertex/index/SRV bind flags.
     // Keep the logical RHI buffer as the vertex/index/copy resource and create
     // independent 64-KiB CBV pages for root descriptors and constant ranges.
-    const UINT primaryBindFlags = native.BindFlags &
+    UINT primaryBindFlags = native.BindFlags &
         ~static_cast<UINT>(D3D11_BIND_CONSTANT_BUFFER);
+    // D3D11 dynamic buffers need a GPU binding role. A logical upload buffer
+    // used only as a texture footprint still gets a harmless vertex-buffer bind.
+    if (desc.heapType == RenderHeapType::UPLOAD && primaryBindFlags == 0)
+        primaryBindFlags = D3D11_BIND_VERTEX_BUFFER;
     native.BindFlags = primaryBindFlags;
     D3D11_SUBRESOURCE_DATA data = {};
     data.pSysMem = initialData;
