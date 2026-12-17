@@ -246,7 +246,7 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
         error = "Invalid D3D11 graphics pipeline arguments.";
         return;
     }
-    if (desc.logicOpEnabled || desc.dynamicDepthBiasEnabled ||
+    if (desc.logicOpEnabled ||
         desc.multisampling.sampleLocationsEnabled ||
         desc.cullMode == RenderCullMode::UNKNOWN ||
         desc.frontFace == RenderFrontFace::UNKNOWN ||
@@ -360,6 +360,8 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
     raster.DepthClipEnable = desc.depthClipEnabled;
     raster.MultisampleEnable = desc.multisampling.sampleCount > 1;
     raster.AntialiasedLineEnable = FALSE;
+    rasterizerDesc = raster;
+    dynamicDepthBiasEnabled = desc.dynamicDepthBiasEnabled;
     hr = context->device->CreateRasterizerState(&raster, &rasterizerState);
     if (FAILED(hr)) { error = "CreateRasterizerState failed."; return; }
 
