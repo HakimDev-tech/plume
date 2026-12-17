@@ -46,9 +46,14 @@ int main() {
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
     auto copiedTexture = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
-    if (!uploadBuffer || !defaultBuffer || !readbackBuffer || !copyQueue || !copyFence ||
-        !textureUpload || !uploadTexture || !copiedTexture)
-        return fail(26, "create copy buffers, queue or textures");
+    if (!uploadBuffer) return fail(261, "create uploadBuffer");
+    if (!defaultBuffer) return fail(262, "create defaultBuffer");
+    if (!readbackBuffer) return fail(263, "create readbackBuffer");
+    if (!copyQueue) return fail(264, "create COPY queue");
+    if (!copyFence) return fail(265, "create COPY fence");
+    if (!textureUpload) return fail(266, "create textureUpload");
+    if (!uploadTexture) return fail(267, "create uploadTexture");
+    if (!copiedTexture) return fail(268, "create copiedTexture");
     uint8_t expected[64] = {};
     for (uint32_t i = 0; i < sizeof(expected); ++i) expected[i] = static_cast<uint8_t>(i * 3u + 1u);
     auto *upload = static_cast<uint8_t *>(uploadBuffer->map());
