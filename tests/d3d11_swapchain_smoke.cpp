@@ -52,8 +52,12 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
                RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
     if (!mainLayout || !uiLayout || !textures || !samplers ||
         !texture || !sampler || !upload) return false;
+    constexpr uint32_t logicalTextureIndex = 12345;
+    constexpr uint32_t logicalSamplerIndex = 54321;
     textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_READ);
+    textures->setTexture(logicalTextureIndex, texture.get(), RenderTextureLayout::SHADER_READ);
     samplers->setSampler(0, sampler.get());
+    samplers->setSampler(logicalSamplerIndex, sampler.get());
 
     struct SharedConstants {
         uint32_t texture2DIndices[16];
@@ -79,6 +83,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     if (!memory) return false;
     std::memset(memory, 0, 65536);
     SharedConstants shared = {};
+    shared.texture2DIndices[0] = logicalTextureIndex;
+    shared.samplerIndices[0] = logicalSamplerIndex;
     std::memcpy(memory, &shared, sizeof(shared));
     upload->unmap();
 
@@ -97,7 +103,9 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     // Gamma correction: one texture table and a compact 32-byte CBV.
     memory = static_cast<uint8_t *>(upload->map());
     if (!memory) return false;
-    GammaConstants gamma = { 1.0f, 1.0f, 1.0f, 0, 0, 0, 4, 4 };
+    GammaConstants gamma = {
+        1.0f, 1.0f, 1.0f, logicalTextureIndex, 0, 0, 4, 4
+    };
     std::memset(memory, 0, 65536);
     std::memcpy(memory, &gamma, sizeof(gamma));
     upload->unmap();
@@ -106,13 +114,13 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
     // Copy shaders: one logical texture index in push constants.
-    const uint32_t copyTextureIndex = 0;
+    const uint32_t copyTextureIndex = logicalTextureIndex;
     commands->setGraphicsPipelineLayout(mainLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
 
     // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
-    const uint32_t imguiTextureIndex = 0x80000000u;
+    const uint32_t imguiTextureIndex = 0x80000000u | logicalTextureIndex;
     commands->setGraphicsPipelineLayout(uiLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
