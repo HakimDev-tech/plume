@@ -157,7 +157,7 @@ void D3D11CommandList::dispatch(uint32_t, uint32_t, uint32_t) { reject("dispatch
 void D3D11CommandList::traceRays(uint32_t, uint32_t, uint32_t, RenderBufferReference, const RenderShaderBindingGroupsInfo &) { reject("traceRays/ray tracing"); }
 void D3D11CommandList::setPipeline(const RenderPipeline *pipeline) {
     auto *graphics = dynamic_cast<const D3D11GraphicsPipeline *>(pipeline);
-    if (!recording || !valid || !deferredContext || !graphics || !graphics->valid) {
+    if (!recording || !valid || !deferredContext || !graphics || !graphics->valid || graphics->context != queue->deviceContext) {
         reject("setPipeline requires a valid D3D11 graphics pipeline");
         return;
     }
