@@ -61,7 +61,7 @@ D3D11RenderDevice::D3D11RenderDevice(const std::string &preferredDeviceName,
 std::unique_ptr<RenderDescriptorSet> D3D11RenderDevice::createDescriptorSet(
     const RenderDescriptorSetDesc &desc) {
     if (!valid) return nullptr;
-    auto result = std::make_unique<D3D11DescriptorSet>(desc);
+    auto result = std::make_unique<D3D11DescriptorSet>(&context, desc);
     return result->valid ? std::move(result) : nullptr;
 }
 
