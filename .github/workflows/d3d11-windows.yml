@@ -28,4 +28,4 @@ jobs:
       - name: Build Plume and D3D11 smoke test
         run: cmake --build build --config Release --target plume plume_d3d11_swapchain_smoke --parallel
       - name: Run D3D11 WARP smoke test
-        run: .\\build\\Release\\plume_d3d11_swapchain_smoke.exe
+        run: ./build/Release/plume_d3d11_swapchain_smoke.exe
