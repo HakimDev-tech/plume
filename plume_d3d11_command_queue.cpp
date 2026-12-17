@@ -48,11 +48,10 @@ D3D11CommandList::D3D11CommandList(D3D11CommandQueue *commandQueue)
     valid = true;
 }
 
-void D3D11CommandList::reject(const char *operation) noexcept {
+void D3D11CommandList::reject(const std::string &operation) noexcept {
     valid = false;
     executable = false;
-    error = std::string("Unsupported D3D11 command-list operation: ") +
-        (operation ? operation : "(unknown)") + ".";
+    error = "Unsupported D3D11 command-list operation: " + operation + ".";
     reportError(error);
 }
 
