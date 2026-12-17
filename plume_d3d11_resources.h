@@ -102,6 +102,8 @@ struct D3D11DescriptorSet final : RenderDescriptorSet {
     };
     std::vector<RenderDescriptorRange> ranges;
     std::vector<Entry> entries;
+    bool boundless = false;
+    uint32_t boundlessRangeSize = 0;
     bool valid = false;
     std::string error;
 
