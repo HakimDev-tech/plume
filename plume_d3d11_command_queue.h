@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "plume_d3d11_pipeline.h"
 #include "plume_d3d11_device.h"
 #include "plume_d3d11_sync.h"
 #include "plume_render_interface.h"
@@ -24,6 +25,11 @@ struct D3D11CommandList final : RenderCommandList {
     bool executable = false;
     bool valid = false;
     std::string error;
+    const D3D11PipelineLayout *activeGraphicsPipelineLayout = nullptr;
+    const D3D11GraphicsPipeline *activeGraphicsPipeline = nullptr;
+    const D3D11Framebuffer *activeFramebuffer = nullptr;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> graphicsPushConstantBuffers;
+    std::vector<std::vector<uint8_t>> graphicsPushConstantData;
 
     explicit D3D11CommandList(D3D11CommandQueue *queue);
     ~D3D11CommandList() override = default;
