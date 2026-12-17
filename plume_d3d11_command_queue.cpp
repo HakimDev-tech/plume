@@ -980,7 +980,7 @@ void D3D11CommandList::copyTextureRegion(
         auto *src = dynamic_cast<const D3D11Buffer *>(srcLocation.buffer);
         const auto &footprint = srcLocation.placedFootprint;
         if (!src || src->context != queue->deviceContext || !src->valid ||
-            src->desc.heapType != RenderHeapType::UPLOAD ||
+            src->desc.heapType != RenderHeapType::UPLOAD || src->uploadMapped ||
             srcLocation.placedFootprint.format != dst->desc.format ||
             !footprint.width || !footprint.height || !footprint.depth ||
             !footprint.rowWidth || footprint.rowWidth <
