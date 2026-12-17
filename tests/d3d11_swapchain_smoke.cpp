@@ -4,6 +4,7 @@
 #include "plume_d3d11_render_device.h"
 
 #include <cstdio>
+#include <cstring>
 
 using namespace plume;
 
@@ -27,6 +28,20 @@ int main() {
 
     auto commands = queue->createCommandList();
     if (!commands) return 24;
+
+    auto uploadBuffer = device->createBuffer(RenderBufferDesc::UploadBuffer(64));
+    auto defaultBuffer = device->createBuffer(RenderBufferDesc::DefaultBuffer(64));
+    auto readbackBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(64));
+    auto copyQueue = device->createCommandQueue(RenderCommandListType::COPY);
+    auto copyFence = device->createCommandFence();
+    if (!uploadBuffer || !defaultBuffer || !readbackBuffer || !copyQueue || !copyFence)
+        return 26;
+    uint8_t expected[64] = {};
+    for (uint32_t i = 0; i < sizeof(expected); ++i) expected[i] = static_cast<uint8_t>(i * 3u + 1u);
+    auto *upload = static_cast<uint8_t *>(uploadBuffer->map());
+    if (!upload) return 27;
+    std::memcpy(upload, expected, sizeof(expected));
+    uploadBuffer->unmap();
     commands->begin();
     commands->resetQueryPool(timestamps.get(), 0, 2);
     commands->writeTimestamp(timestamps.get(), 0);
@@ -38,6 +53,22 @@ int main() {
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence.get());
     queue->waitForCommandFence(fence.get());
+
+    auto copyCommands = copyQueue->createCommandList();
+    if (!copyCommands) return 28;
+    copyCommands->begin();
+    copyCommands->copyBufferRegion(defaultBuffer->at(0), uploadBuffer->at(0), sizeof(expected));
+    copyCommands->copyBufferRegion(readbackBuffer->at(0), defaultBuffer->at(0), sizeof(expected));
+    copyCommands->end();
+    const RenderCommandList *copyList = copyCommands.get();
+    copyQueue->executeCommandLists(&copyList, 1, nullptr, 0, nullptr, 0, copyFence.get());
+    copyQueue->waitForCommandFence(copyFence.get());
+    auto *readback = static_cast<const uint8_t *>(readbackBuffer->map());
+    if (!readback) return 29;
+    const bool copyMatches = std::memcmp(readback, expected, sizeof(expected)) == 0;
+    readbackBuffer->unmap();
+    if (!copyMatches) return 31;
+
     timestamps->queryResults();
 
     const uint64_t *values = timestamps->getResults();
