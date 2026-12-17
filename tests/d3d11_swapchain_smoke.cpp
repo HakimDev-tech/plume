@@ -23,7 +23,7 @@ static bool pumpMessages() {
 
 static bool clearAndPresent(RenderDevice *device, RenderCommandQueue *queue,
                             RenderSwapChain *swapChain, RenderCommandFence *fence,
-                            RenderColor color) {
+                            RenderQueryPool *timestamps, RenderColor color) {
     uint32_t imageIndex = 0;
     if (!swapChain->acquireTexture(nullptr, &imageIndex)) return false;
 
@@ -37,13 +37,20 @@ static bool clearAndPresent(RenderDevice *device, RenderCommandQueue *queue,
     auto commands = queue->createCommandList();
     if (!commands) return false;
     commands->begin();
+    commands->resetQueryPool(timestamps, 0, 2);
+    commands->writeTimestamp(timestamps, 0);
     commands->setFramebuffer(framebuffer.get());
     commands->clearColor(0, color);
+    commands->writeTimestamp(timestamps, 1);
     commands->end();
 
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
+    timestamps->queryResults();
+    const uint64_t *values = timestamps->getResults();
+    if (!values || timestamps->getCount() != 2 ||
+        !values[0] || values[1] < values[0]) return false;
     return swapChain->present(imageIndex, nullptr, 0);
 }
 
@@ -70,13 +77,14 @@ int main() {
     if (!device) return 20;
     auto queue = device->createCommandQueue(RenderCommandListType::DIRECT);
     auto fence = device->createCommandFence();
-    if (!queue || !fence) return 21;
+    auto timestamps = device->createQueryPool(2);
+    if (!queue || !fence || !timestamps) return 21;
 
     RenderSwapChainDesc desc(window, RenderFormat::B8G8R8A8_UNORM, 2);
     auto swapChain = queue->createSwapChain(desc);
     if (!swapChain || swapChain->isEmpty()) return 22;
 
-    if (!clearAndPresent(device.get(), queue.get(), swapChain.get(), fence.get(),
+    if (!clearAndPresent(device.get(), queue.get(), swapChain.get(), fence.get(), timestamps.get(),
                          RenderColor(0.08f, 0.16f, 0.28f, 1.0f))) return 30;
 
     if (!SetWindowPos(window, nullptr, 0, 0, 800, 600,
