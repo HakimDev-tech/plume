@@ -281,7 +281,7 @@ void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
 bool D3D11Buffer::flushUploadData(ID3D11DeviceContext *recordingContext) noexcept {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType != RenderHeapType::UPLOAD ||
-        uploadData.size() != desc.size) return false;
+        uploadData.size() != desc.size || uploadMapped) return false;
     ID3D11DeviceContext *target = recordingContext
         ? recordingContext : context->immediateContext.Get();
     std::unique_lock<std::mutex> lock(context->immediateContextMutex, std::defer_lock);
@@ -298,7 +298,8 @@ bool D3D11Buffer::flushConstantPage(
     uint32_t pageIndex, ID3D11DeviceContext *recordingContext) noexcept {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType != RenderHeapType::UPLOAD ||
-        pageIndex >= constantPages.size() || uploadData.size() != desc.size)
+        pageIndex >= constantPages.size() || uploadData.size() != desc.size ||
+        uploadMapped)
         return false;
     constexpr uint64_t pageSize = 65536;
     const uint64_t offset = static_cast<uint64_t>(pageIndex) * pageSize;
