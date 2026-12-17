@@ -557,7 +557,8 @@ void D3D11CommandList::copyBufferRegion(
         size > src->desc.size - srcReference.offset ||
         dstReference.offset > UINT_MAX || srcReference.offset > UINT_MAX ||
         size > UINT_MAX - dstReference.offset || size > UINT_MAX - srcReference.offset ||
-        dst->desc.heapType != RenderHeapType::DEFAULT) {
+        (dst->desc.heapType != RenderHeapType::DEFAULT &&
+         dst->desc.heapType != RenderHeapType::READBACK)) {
         reject("copyBufferRegion has incompatible resources, heap types or out-of-range byte offsets");
         return;
     }
@@ -734,8 +735,9 @@ void D3D11CommandList::copyBuffer(const RenderBuffer *dstBuffer,
     if (!recording || !valid || !deferredContext || !dst || !src ||
         !dst->valid || !src->valid || dst->context != queue->deviceContext ||
         src->context != queue->deviceContext || dst->desc.size != src->desc.size ||
-        dst->desc.heapType != RenderHeapType::DEFAULT) {
-        reject("copyBuffer requires compatible D3D11 buffers of equal size and a DEFAULT destination");
+        (dst->desc.heapType != RenderHeapType::DEFAULT &&
+         dst->desc.heapType != RenderHeapType::READBACK)) {
+        reject("copyBuffer requires compatible D3D11 buffers of equal size and a DEFAULT/READBACK destination");
         return;
     }
     deferredContext->CopyResource(dst->resource.Get(), src->resource.Get());
