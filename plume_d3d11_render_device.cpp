@@ -52,6 +52,12 @@ D3D11RenderDevice::D3D11RenderDevice(const std::string &preferredDeviceName,
 
     capabilities.geometryShader =
         context.featureLevel >= D3D_FEATURE_LEVEL_10_0;
+    // Resource arrays are virtualized through the game's 16-entry per-draw
+    // SharedConstants tables. This is descriptor indexing emulation, not an
+    // unbounded native D3D11 descriptor heap.
+    capabilities.descriptorIndexing = true;
+    capabilities.samplerMirrorClampToEdge = true;
+    capabilities.queryPools = true;
     capabilities.maxTextureSize =
         context.featureLevel >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION :
         context.featureLevel >= D3D_FEATURE_LEVEL_10_0 ? 8192u : 4096u;
