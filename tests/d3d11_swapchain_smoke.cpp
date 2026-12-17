@@ -220,6 +220,69 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     if (!mainLayout || !uiLayout || !textures2D || !textures3D ||
         !texturesCube || !samplers || !texture2D || !texture3D ||
         !textureCube || !cubeView || !sampler || !upload) return false;
+
+    // Exercise the exact MSAA resolve binding shape: a Texture2DMS SRV is
+    // selected by logical descriptor index, remapped to t0, and sampled.
+    static const char *msaaShaderSource = R"(
+        struct VSOutput { float4 position : SV_Position; };
+        VSOutput VSMain(uint vertexId : SV_VertexID) {
+            const float2 positions[3] = {
+                float2(-1.0f, -1.0f),
+                float2(-1.0f,  3.0f),
+                float2( 3.0f, -1.0f)
+            };
+            VSOutput output;
+            output.position = float4(positions[vertexId], 0.0f, 1.0f);
+            return output;
+        }
+        Texture2DMS<float4, 4> g_MsaaSource : register(t0);
+        float4 PSMain(float4 position : SV_Position) : SV_Target0 {
+            return g_MsaaSource.Load(int2(position.xy), 0);
+        }
+    )";
+    Microsoft::WRL::ComPtr<ID3DBlob> msaaVertexBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> msaaPixelBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> msaaCompileErrors;
+    HRESULT msaaHr = D3DCompile(msaaShaderSource, std::strlen(msaaShaderSource),
+        "plume_d3d11_msaa_remap.hlsl", nullptr, nullptr, "VSMain", "vs_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS, 0, &msaaVertexBytecode, &msaaCompileErrors);
+    if (FAILED(msaaHr) || !msaaVertexBytecode) {
+        if (msaaCompileErrors) std::fprintf(stderr, "MSAA remap VS compile: %s\\n",
+            static_cast<const char *>(msaaCompileErrors->GetBufferPointer()));
+        return false;
+    }
+    msaaCompileErrors.Reset();
+    msaaHr = D3DCompile(msaaShaderSource, std::strlen(msaaShaderSource),
+        "plume_d3d11_msaa_remap.hlsl", nullptr, nullptr, "PSMain", "ps_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS, 0, &msaaPixelBytecode, &msaaCompileErrors);
+    if (FAILED(msaaHr) || !msaaPixelBytecode) {
+        if (msaaCompileErrors) std::fprintf(stderr, "MSAA remap PS compile: %s\\n",
+            static_cast<const char *>(msaaCompileErrors->GetBufferPointer()));
+        return false;
+    }
+    auto msaaVertexShader = device->createShader(msaaVertexBytecode->GetBufferPointer(),
+        msaaVertexBytecode->GetBufferSize(), "VSMain", RenderShaderFormat::DXBC);
+    auto msaaPixelShader = device->createShader(msaaPixelBytecode->GetBufferPointer(),
+        msaaPixelBytecode->GetBufferSize(), "PSMain", RenderShaderFormat::DXBC);
+    auto msaaTarget = device->createTexture(RenderTextureDesc::ColorTarget(
+        4, 4, RenderFormat::R8G8B8A8_UNORM));
+    const RenderTexture *msaaSourceAttachment[] = { texture2D.get() };
+    const RenderTexture *msaaTargetAttachment[] = { msaaTarget.get() };
+    auto msaaSourceFramebuffer = device->createFramebuffer(
+        RenderFramebufferDesc(msaaSourceAttachment, 1));
+    auto msaaTargetFramebuffer = msaaTarget
+        ? device->createFramebuffer(RenderFramebufferDesc(msaaTargetAttachment, 1))
+        : nullptr;
+    RenderGraphicsPipelineDesc msaaPipelineDesc;
+    msaaPipelineDesc.pipelineLayout = mainLayout.get();
+    msaaPipelineDesc.vertexShader = msaaVertexShader.get();
+    msaaPipelineDesc.pixelShader = msaaPixelShader.get();
+    msaaPipelineDesc.renderTargetCount = 1;
+    msaaPipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
+    auto msaaPipeline = device->createGraphicsPipeline(msaaPipelineDesc);
+    if (!msaaVertexShader || !msaaPixelShader || !msaaTarget ||
+        !msaaSourceFramebuffer || !msaaTargetFramebuffer || !msaaPipeline)
+        return false;
     constexpr uint32_t logicalTextureIndex = 12345;
     constexpr uint32_t logicalTexture3DIndex = 23456;
     constexpr uint32_t logicalTextureCubeIndex = 34567;
@@ -310,6 +373,23 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
     commands->setGraphicsPushConstants(0, &imguiTextureIndex, 36, sizeof(imguiTextureIndex));
 
+    // Render the MSAA source into a single-sample target. This verifies the
+    // descriptor remap through an actual Texture2DMS shader read, not context
+    // state inspection after ExecuteCommandList.
+    commands->setFramebuffer(msaaSourceFramebuffer.get());
+    commands->clearColor(0, RenderColor(0.25f, 0.5f, 0.75f, 1.0f));
+    commands->setFramebuffer(msaaTargetFramebuffer.get());
+    commands->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+    commands->setGraphicsPipelineLayout(mainLayout.get());
+    commands->setGraphicsDescriptorSet(textures2D.get(), 0);
+    commands->setGraphicsDescriptorSet(textures3D.get(), 1);
+    commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
+    commands->setGraphicsDescriptorSet(samplers.get(), 3);
+    commands->setPipeline(msaaPipeline.get());
+    commands->setViewports(RenderViewport(0.0f, 0.0f, 4.0f, 4.0f));
+    commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
+    commands->drawInstanced(3, 1, 0, 0);
+
     commands->resetQueryPool(timestamps, 0, 2);
     commands->writeTimestamp(timestamps, 0);
     commands->writeTimestamp(timestamps, 1);
@@ -324,32 +404,42 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
 
-    // The copy/MSAA push-constant path must materialize its logical texture
-    // descriptor at physical t0 even when all four bindless sets are attached.
+    // Verify the resolved pixel through a staging texture.
     auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
-    auto *nativeTextureSet = dynamic_cast<D3D11DescriptorSet *>(textures2D.get());
-    if (!nativeDevice || !nativeTextureSet ||
-        logicalTextureIndex >= nativeTextureSet->entries.size()) return false;
-    ID3D11ShaderResourceView *rawBoundView = nullptr;
+    auto *nativeTarget = dynamic_cast<D3D11Texture *>(msaaTarget.get());
+    if (!nativeDevice || !nativeTarget || !nativeTarget->texture2D) return false;
+    D3D11_TEXTURE2D_DESC stagingDesc = {};
+    nativeTarget->texture2D->GetDesc(&stagingDesc);
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    stagingDesc.MiscFlags = 0;
+    stagingDesc.SampleDesc.Count = 1;
+    stagingDesc.SampleDesc.Quality = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> stagingTexture;
     {
         std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
-        nativeDevice->context.immediateContext->PSGetShaderResources(
-            0, 1, &rawBoundView);
-    }
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> boundView;
-    boundView.Attach(rawBoundView);
-    if (boundView.Get() !=
-        nativeTextureSet->entries[logicalTextureIndex].shaderResource.Get()) {
-        std::fprintf(stderr,
-            "Bindless remap smoke: copy source was not bound at physical t0\\n");
-        return false;
-    }
-    D3D11_SHADER_RESOURCE_VIEW_DESC boundViewDesc = {};
-    boundView->GetDesc(&boundViewDesc);
-    if (boundViewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DMS) {
-        std::fprintf(stderr,
-            "Bindless remap smoke: MSAA source did not use a Texture2DMS SRV\\n");
-        return false;
+        if (FAILED(nativeDevice->context.device->CreateTexture2D(
+                &stagingDesc, nullptr, &stagingTexture))) return false;
+        nativeDevice->context.immediateContext->CopyResource(
+            stagingTexture.Get(), nativeTarget->texture2D.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(nativeDevice->context.immediateContext->Map(
+                stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        const auto *pixel = static_cast<const uint8_t *>(mapped.pData) +
+            (2u * mapped.RowPitch) + (2u * 4u);
+        const bool pixelMatches =
+            std::abs(static_cast<int>(pixel[0]) - 64) <= 2 &&
+            std::abs(static_cast<int>(pixel[1]) - 128) <= 2 &&
+            std::abs(static_cast<int>(pixel[2]) - 191) <= 2 &&
+            pixel[3] >= 253;
+        nativeDevice->context.immediateContext->Unmap(stagingTexture.Get(), 0);
+        if (!pixelMatches) {
+            std::fprintf(stderr,
+                "MSAA descriptor remap smoke: output pixel mismatch (%u,%u,%u,%u)\\n",
+                pixel[0], pixel[1], pixel[2], pixel[3]);
+            return false;
+        }
     }
 
     timestamps->queryResults();
