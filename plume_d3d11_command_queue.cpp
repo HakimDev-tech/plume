@@ -1032,7 +1032,7 @@ void D3D11CommandQueue::waitForCommandFence(RenderCommandFence *fence) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(submissionMutex);
+    std::lock_guard<std::mutex> lock(deviceContext->immediateContextMutex);
     if (!sync->wait(deviceContext->immediateContext.Get())) {
         reportError("waitForCommandFence failed: D3D11 event query wait failed.");
     }
