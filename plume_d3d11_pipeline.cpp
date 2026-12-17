@@ -11,6 +11,15 @@
 namespace plume {
 namespace {
 
+DXGI_FORMAT pipelineDepthFormat(RenderFormat format) {
+    switch (format) {
+    case RenderFormat::D16_UNORM: return DXGI_FORMAT_D16_UNORM;
+    case RenderFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+    case RenderFormat::D32_FLOAT_S8_UINT: return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
 D3D11_COMPARISON_FUNC comparison(RenderComparisonFunction value) {
     switch (value) {
     case RenderComparisonFunction::NEVER: return D3D11_COMPARISON_NEVER;
@@ -247,7 +256,7 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
         }
     }
     if (desc.depthEnabled && desc.depthTargetFormat != RenderFormat::UNKNOWN &&
-        depthViewFormat(desc.depthTargetFormat) == DXGI_FORMAT_UNKNOWN) {
+        pipelineDepthFormat(desc.depthTargetFormat) == DXGI_FORMAT_UNKNOWN) {
         error = "Graphics pipeline contains an unsupported depth format.";
         return;
     }
