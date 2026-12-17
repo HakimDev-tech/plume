@@ -541,7 +541,7 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         }
     }
 
-    if (td.flags & RenderTextureFlag::UNORDERED_ACCESS) {
+    if (td.flags & (RenderTextureFlag::STORAGE | RenderTextureFlag::UNORDERED_ACCESS)) {
         if (td.multisampling.sampleCount > 1) {
             error = "D3D11 UAV views do not support multisampled textures.";
             return;
