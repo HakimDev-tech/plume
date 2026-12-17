@@ -117,9 +117,33 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
         }
         rootDescriptors.push_back(root);
     }
-    if (desc.descriptorSetDescsCount != 0) {
-        error = "D3D11 descriptor-set layouts are not implemented yet; use root CBV/push-constant bindings only.";
+    if (desc.descriptorSetDescsCount && !desc.descriptorSetDescs) {
+        error = "Pipeline layout has descriptor-set count but no descriptor-set descriptions.";
         return;
+    }
+    for (uint32_t set = 0; set < desc.descriptorSetDescsCount; ++set) {
+        const auto &setDesc = desc.descriptorSetDescs[set];
+        if (setDesc.lastRangeIsBoundless ||
+            (setDesc.descriptorRangesCount && !setDesc.descriptorRanges)) {
+            error = "D3D11 does not support boundless descriptor ranges in this implementation.";
+            return;
+        }
+        descriptorSetRanges.emplace_back();
+        for (uint32_t range = 0; range < setDesc.descriptorRangesCount; ++range) {
+            const auto &entry = setDesc.descriptorRanges[range];
+            if (!entry.count || entry.type == RenderDescriptorRangeType::UNKNOWN ||
+                entry.type == RenderDescriptorRangeType::ACCELERATION_STRUCTURE ||
+                entry.type == RenderDescriptorRangeType::STRUCTURED_BUFFER ||
+                entry.type == RenderDescriptorRangeType::READ_WRITE_STRUCTURED_BUFFER ||
+                entry.type == RenderDescriptorRangeType::FORMATTED_BUFFER ||
+                entry.type == RenderDescriptorRangeType::READ_WRITE_FORMATTED_BUFFER ||
+                entry.type == RenderDescriptorRangeType::READ_WRITE_TEXTURE ||
+                entry.type == RenderDescriptorRangeType::READ_WRITE_BYTE_ADDRESS_BUFFER) {
+                error = "Pipeline layout contains a descriptor type not supported by D3D11 yet.";
+                return;
+            }
+            descriptorSetRanges.back().push_back(entry);
+        }
     }
     valid = true;
 }
