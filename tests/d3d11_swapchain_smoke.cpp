@@ -93,7 +93,7 @@ int main() {
     if (!swapChain->needsResize() || !swapChain->resize()) return 41;
     if (swapChain->getWidth() != 800 || swapChain->getHeight() != 600) return 42;
 
-    if (!clearAndPresent(device.get(), queue.get(), swapChain.get(), fence.get(),
+    if (!clearAndPresent(device.get(), queue.get(), swapChain.get(), fence.get(), timestamps.get(),
                          RenderColor(0.22f, 0.08f, 0.12f, 1.0f))) return 50;
 
     swapChain->wait();
