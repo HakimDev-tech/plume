@@ -154,6 +154,7 @@ void D3D11CommandList::begin() {
     activeGraphicsPipelineLayout = nullptr;
     activeGraphicsPipeline = nullptr;
     activeFramebuffer = nullptr;
+    scissorRectSet = false;
     graphicsPushConstantBuffers.clear();
     graphicsPushConstantData.clear();
     std::fill(std::begin(boundGraphicsDescriptorSets),
@@ -900,6 +901,7 @@ void D3D11CommandList::setScissors(const RenderRect *rects, uint32_t count) {
     for (uint32_t i = 0; i < count; ++i)
         native[i] = {rects[i].left, rects[i].top, rects[i].right, rects[i].bottom};
     deferredContext->RSSetScissorRects(count, native.empty() ? nullptr : native.data());
+    scissorRectSet = true;
 }
 
 void D3D11CommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
@@ -917,6 +919,13 @@ void D3D11CommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
     deferredContext->OMSetRenderTargets(static_cast<UINT>(targets.size()),
         targets.empty() ? nullptr : targets.data(), native->depthView.Get());
     activeFramebuffer = native;
+    if (!scissorRectSet) {
+        const D3D11_RECT fullFramebuffer = {
+            0, 0, static_cast<LONG>(native->width),
+            static_cast<LONG>(native->height)
+        };
+        deferredContext->RSSetScissorRects(1, &fullFramebuffer);
+    }
 }
 
 void D3D11CommandList::setDepthBias(
