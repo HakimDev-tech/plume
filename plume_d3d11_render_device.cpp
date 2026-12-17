@@ -235,4 +235,37 @@ bool D3D11RenderDevice::endCapture() {
     return false;
 }
 
-} // namespace plume
+
+D3D11RenderInterface::D3D11RenderInterface(bool enableWarp)
+    : allowWarp(enableWarp) {
+    capabilities.shaderFormat = RenderShaderFormat::DXBC;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+    for (UINT index = 0;; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        const HRESULT hr = factory->EnumAdapters1(index, &adapter);
+        if (hr == DXGI_ERROR_NOT_FOUND) break;
+        if (FAILED(hr)) return;
+        DXGI_ADAPTER_DESC1 desc = {};
+        if (FAILED(adapter->GetDesc1(&desc)) || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            continue;
+        deviceNames.push_back(adapterName(desc.Description));
+    }
+    valid = !deviceNames.empty() || allowWarp;
+}
+
+std::unique_ptr<RenderDevice> D3D11RenderInterface::createDevice(
+    const std::string &preferredDeviceName) {
+    if (!valid) return nullptr;
+    auto device = std::make_unique<D3D11RenderDevice>(preferredDeviceName, allowWarp);
+    return device->valid ? std::move(device) : nullptr;
+}
+
+const std::vector<std::string> &D3D11RenderInterface::getDeviceNames() const {
+    return deviceNames;
+}
+
+const RenderInterfaceCapabilities &D3D11RenderInterface::getCapabilities() const {
+    return capabilities;
+}
+\n} // namespace plume
