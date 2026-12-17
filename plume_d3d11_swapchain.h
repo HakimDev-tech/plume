@@ -89,6 +89,6 @@ struct D3D11RenderSwapChain final : RenderSwapChain {
     RenderWindow getWindow() const override;
     bool isEmpty() const override;
     uint32_t getRefreshRate() const override { return 0; }
-
+};
 
 } // namespace plume
