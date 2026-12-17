@@ -358,6 +358,9 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
     raster.DepthBiasClamp = desc.depthBiasClamp;
     raster.SlopeScaledDepthBias = desc.slopeScaledDepthBias;
     raster.DepthClipEnable = desc.depthClipEnabled;
+    // Scissor rectangles are dynamic command-list state in Plume; keep the
+    // D3D11 scissor test enabled and seed a full-frame default on framebuffer bind.
+    raster.ScissorEnable = TRUE;
     raster.MultisampleEnable = desc.multisampling.sampleCount > 1;
     raster.AntialiasedLineEnable = FALSE;
     rasterizerDesc = raster;
