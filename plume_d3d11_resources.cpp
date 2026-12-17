@@ -667,7 +667,9 @@ D3D11DescriptorSet::D3D11DescriptorSet(const RenderDescriptorSetDesc &desc) {
     }
     for (uint32_t i = 0; i < desc.descriptorRangesCount; ++i) {
         const auto &range = desc.descriptorRanges[i];
-        if (!range.count || range.type == RenderDescriptorRangeType::UNKNOWN ||
+        if (!range.count || range.immutableSampler ||
+            range.binding > UINT_MAX - range.count ||
+            range.type == RenderDescriptorRangeType::UNKNOWN ||
             range.type == RenderDescriptorRangeType::STRUCTURED_BUFFER ||
             range.type == RenderDescriptorRangeType::READ_WRITE_STRUCTURED_BUFFER ||
             range.type == RenderDescriptorRangeType::FORMATTED_BUFFER ||
@@ -729,6 +731,7 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
             return;
         }
         entry.constantBuffer = native->resource;
+        entry.numConstants = static_cast<UINT>(size / 16);
         entry.assigned = true;
         error.clear();
         return;
