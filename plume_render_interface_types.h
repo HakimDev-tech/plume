@@ -378,6 +378,7 @@ namespace plume {
 
     enum class RenderShaderFormat {
         UNKNOWN,
+        DXBC,
         DXIL,
         SPIRV,
         METAL
