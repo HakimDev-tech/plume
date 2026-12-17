@@ -73,6 +73,39 @@ struct D3D11Framebuffer final : RenderFramebuffer {
     uint32_t getHeight() const override { return height; }
 };
 
+struct D3D11Sampler final : RenderSampler {
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> state;
+    bool valid = false;
+    std::string error;
+    explicit D3D11Sampler(D3D11DeviceContext *context, const RenderSamplerDesc &desc);
+};
+
+struct D3D11DescriptorSet final : RenderDescriptorSet {
+    struct Entry {
+        RenderDescriptorRangeType type = RenderDescriptorRangeType::UNKNOWN;
+        UINT slot = 0;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shaderResource;
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> unorderedAccess;
+        Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
+    };
+    std::vector<RenderDescriptorRange> ranges;
+    std::vector<Entry> entries;
+    bool valid = false;
+    std::string error;
+
+    explicit D3D11DescriptorSet(const RenderDescriptorSetDesc &desc);
+    void setBuffer(uint32_t descriptorIndex, const RenderBuffer *buffer, uint64_t bufferSize = 0,
+                   const RenderBufferStructuredView *structuredView = nullptr,
+                   const RenderBufferFormattedView *formattedView = nullptr) override;
+    void setTexture(uint32_t descriptorIndex, const RenderTexture *texture,
+                    RenderTextureLayout textureLayout,
+                    const RenderTextureView *textureView = nullptr) override;
+    void setSampler(uint32_t descriptorIndex, const RenderSampler *sampler) override;
+    void setAccelerationStructure(uint32_t descriptorIndex,
+                                  const RenderAccelerationStructure *accelerationStructure) override;
+};
+
 struct D3D11Shader final : RenderShader {
     std::vector<uint8_t> bytecode;
     std::string entryPointName;
