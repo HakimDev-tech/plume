@@ -332,3 +332,5 @@ RenderWindow D3D11RenderSwapChain::getWindow() const {
 bool D3D11RenderSwapChain::isEmpty() const {
     return !valid || textures.empty() || !getWidth() || !getHeight();
 }
+
+} // namespace plume
