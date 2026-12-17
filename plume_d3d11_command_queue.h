@@ -84,7 +84,6 @@ private:
 struct D3D11CommandQueue final : RenderCommandQueue {
     D3D11DeviceContext *deviceContext = nullptr;
     RenderCommandListType type = RenderCommandListType::UNKNOWN;
-    mutable std::mutex submissionMutex;
     bool valid = false;
     std::string error;
 
