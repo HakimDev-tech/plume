@@ -350,12 +350,19 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         std::memcpy(remappedPushConstants.data() + localIndexOffset,
                     &physicalIndex, sizeof(physicalIndex));
         pushData = remappedPushConstants.data();
-    } else if (activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
+    } else if (activeGraphicsPipelineLayout->descriptorSetRanges.size() == 4 &&
+        activeGraphicsPipelineLayout->rootDescriptors.size() == 3 &&
+        range.binding == 3 && range.size == sizeof(uint32_t) &&
         boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
-        !boundGraphicsDescriptorSets[1] && !boundGraphicsDescriptorSets[2] &&
-        !boundGraphicsDescriptorSets[3] && offset == 0 && size >= sizeof(uint32_t)) {
-        // copy_common.hlsli exposes a single ResourceDescriptorIndex push
-        // constant. Its D3D11 table is compacted to t0 for the copy draw.
+        boundGraphicsDescriptorSets[1] && boundGraphicsDescriptorSets[1]->boundless &&
+        boundGraphicsDescriptorSets[2] && boundGraphicsDescriptorSets[2]->boundless &&
+        boundGraphicsDescriptorSets[3] && boundGraphicsDescriptorSets[3]->boundless &&
+        offset == 0 && size >= sizeof(uint32_t)) {
+        // copy_common.hlsli and the MSAA resolve shaders expose one logical
+        // ResourceDescriptorIndex. All four bindless sets remain attached to
+        // the command list, so identify this compact push-constant layout by
+        // its three root CBVs and b3 range, then bind the selected source SRV
+        // explicitly at t0 for the DXBC SM5 shader.
         uint32_t logicalIndex = 0;
         std::memcpy(&logicalIndex, data, sizeof(logicalIndex));
         auto *textureSet = boundGraphicsDescriptorSets[0];
