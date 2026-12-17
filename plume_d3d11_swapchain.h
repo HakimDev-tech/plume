@@ -40,6 +40,8 @@ struct D3D11NativeSwapChain {
                 DXGI_FORMAT bufferFormat = DXGI_FORMAT_B8G8R8A8_UNORM,
                 bool enableTearing = false);
     bool present();
+    void setVsyncEnabled(bool enabled) noexcept;
+    bool isVsyncEnabled() const noexcept;
     bool resize();
     bool resize(UINT width, UINT height);
     void releaseBackBuffers() noexcept;
