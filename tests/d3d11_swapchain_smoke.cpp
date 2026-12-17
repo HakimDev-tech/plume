@@ -108,14 +108,14 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     const uint32_t copyTextureIndex = 0;
     commands->setGraphicsPipelineLayout(mainLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
-    commands->setGraphicsPushConstants(0, &copyTextureIndex, sizeof(copyTextureIndex), 0);
+    commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
 
     // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
     const uint32_t imguiTextureIndex = 0x80000000u;
     commands->setGraphicsPipelineLayout(uiLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
-    commands->setGraphicsPushConstants(0, &imguiTextureIndex, sizeof(imguiTextureIndex), 36);
+    commands->setGraphicsPushConstants(0, &imguiTextureIndex, 36, sizeof(imguiTextureIndex));
 
     commands->end();
     auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
