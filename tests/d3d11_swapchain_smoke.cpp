@@ -51,7 +51,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
                RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
     if (!mainLayout || !uiLayout || !textures || !samplers ||
         !texture || !sampler || !upload) return false;
-    textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_RESOURCE);
+    textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_READ);
     samplers->setSampler(0, sampler.get());
 
     struct SharedConstants {
@@ -91,7 +91,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(textures.get(), 1);
     commands->setGraphicsDescriptorSet(textures.get(), 2);
     commands->setGraphicsDescriptorSet(samplers.get(), 3);
-    commands->setGraphicsRootDescriptor(2, upload->at(0));
+    commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
     // Gamma correction: one texture table and a compact 32-byte CBV.
     memory = static_cast<uint8_t *>(upload->map());
@@ -108,14 +108,14 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     const uint32_t copyTextureIndex = 0;
     commands->setGraphicsPipelineLayout(mainLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
-    commands->setGraphicsPushConstants(0, 0, &copyTextureIndex, sizeof(copyTextureIndex));
+    commands->setGraphicsPushConstants(0, &copyTextureIndex, sizeof(copyTextureIndex), 0);
 
     // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
     const uint32_t imguiTextureIndex = 0x80000000u;
     commands->setGraphicsPipelineLayout(uiLayout.get());
     commands->setGraphicsDescriptorSet(textures.get(), 0);
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
-    commands->setGraphicsPushConstants(0, 36, &imguiTextureIndex, sizeof(imguiTextureIndex));
+    commands->setGraphicsPushConstants(0, &imguiTextureIndex, sizeof(imguiTextureIndex), 36);
 
     commands->end();
     auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
