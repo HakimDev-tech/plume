@@ -116,9 +116,6 @@ void D3D11CommandList::drawIndexedInstanced(uint32_t, uint32_t, uint32_t, int32_
     reject("drawIndexedInstanced (graphics pipeline and resource binding are not implemented)");
 }
 
-#define PLUME_D3D11_REJECT0(method) \
-    void D3D11CommandList::method() { reject(#method); }
-
 void D3D11CommandList::dispatch(uint32_t, uint32_t, uint32_t) { reject("dispatch/compute"); }
 void D3D11CommandList::traceRays(uint32_t, uint32_t, uint32_t, RenderBufferReference, const RenderShaderBindingGroupsInfo &) { reject("traceRays/ray tracing"); }
 void D3D11CommandList::setPipeline(const RenderPipeline *) { reject("setPipeline (D3D11 pipeline binding not implemented)"); }
