@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <d3dcompiler.h>
 
 using namespace plume;
 
@@ -13,6 +14,111 @@ static int fail(int code, const char *stage) {
     std::fprintf(stderr, "D3D11 WARP smoke failure %d: %s\\n", code, stage);
     std::fflush(stderr);
     return code;
+}
+
+static bool runGraphicsPipelineSmoke(RenderDevice *device,
+                                    RenderCommandQueue *queue,
+                                    RenderCommandFence *fence) {
+    static const char *shaderSource = R"(
+        struct VSInput { float2 position : POSITION; };
+        struct VSOutput { float4 position : SV_Position; };
+        VSOutput VSMain(VSInput input) {
+            VSOutput output;
+            output.position = float4(input.position, 0.0f, 1.0f);
+            return output;
+        }
+        float4 PSMain() : SV_Target0 {
+            return float4(0.25f, 0.5f, 0.75f, 1.0f);
+        }
+    )";
+
+    Microsoft::WRL::ComPtr<ID3DBlob> vertexBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> pixelBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> compileErrors;
+    HRESULT hr = D3DCompile(shaderSource, std::strlen(shaderSource),
+        "plume_d3d11_smoke.hlsl", nullptr, nullptr, "VSMain", "vs_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS, 0, &vertexBytecode, &compileErrors);
+    if (FAILED(hr) || !vertexBytecode) {
+        if (compileErrors) std::fprintf(stderr, "D3D11 smoke VS compile: %s\n",
+            static_cast<const char *>(compileErrors->GetBufferPointer()));
+        return false;
+    }
+    compileErrors.Reset();
+    hr = D3DCompile(shaderSource, std::strlen(shaderSource),
+        "plume_d3d11_smoke.hlsl", nullptr, nullptr, "PSMain", "ps_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS, 0, &pixelBytecode, &compileErrors);
+    if (FAILED(hr) || !pixelBytecode) {
+        if (compileErrors) std::fprintf(stderr, "D3D11 smoke PS compile: %s\n",
+            static_cast<const char *>(compileErrors->GetBufferPointer()));
+        return false;
+    }
+
+    auto vertexShader = device->createShader(vertexBytecode->GetBufferPointer(),
+        vertexBytecode->GetBufferSize(), "VSMain", RenderShaderFormat::DXBC);
+    auto pixelShader = device->createShader(pixelBytecode->GetBufferPointer(),
+        pixelBytecode->GetBufferSize(), "PSMain", RenderShaderFormat::DXBC);
+    auto target = device->createTexture(RenderTextureDesc::ColorTarget(
+        64, 64, RenderFormat::R8G8B8A8_UNORM));
+    if (!vertexShader || !pixelShader || !target) return false;
+
+    const RenderTexture *attachments[] = { target.get() };
+    auto framebuffer = device->createFramebuffer(
+        RenderFramebufferDesc(attachments, 1));
+    auto layout = device->createPipelineLayout(RenderPipelineLayoutDesc());
+    if (!framebuffer || !layout) return false;
+
+    RenderInputSlot inputSlot(0, sizeof(float) * 2);
+    RenderInputElement inputElement("POSITION", 0, 0,
+        RenderFormat::R32G32_FLOAT, 0, 0);
+    RenderGraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.pipelineLayout = layout.get();
+    pipelineDesc.vertexShader = vertexShader.get();
+    pipelineDesc.pixelShader = pixelShader.get();
+    pipelineDesc.renderTargetCount = 1;
+    pipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
+    pipelineDesc.inputSlots = &inputSlot;
+    pipelineDesc.inputSlotsCount = 1;
+    pipelineDesc.inputElements = &inputElement;
+    pipelineDesc.inputElementsCount = 1;
+    auto pipeline = device->createGraphicsPipeline(pipelineDesc);
+    if (!pipeline) return false;
+
+    constexpr float vertices[] = {
+        -0.75f, -0.75f,
+         0.00f,  0.75f,
+         0.75f, -0.75f
+    };
+    auto vertexBuffer = device->createBuffer(RenderBufferDesc::UploadBuffer(
+        sizeof(vertices), RenderBufferFlag::VERTEX));
+    if (!vertexBuffer) return false;
+    void *mapped = vertexBuffer->map();
+    if (!mapped) return false;
+    std::memcpy(mapped, vertices, sizeof(vertices));
+    vertexBuffer->unmap();
+
+    auto commands = queue->createCommandList();
+    if (!commands) return false;
+    commands->begin();
+    commands->setFramebuffer(framebuffer.get());
+    commands->clearColor(0, RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+    commands->setViewports(RenderViewport(0.0f, 0.0f, 64.0f, 64.0f));
+    commands->setGraphicsPipelineLayout(layout.get());
+    commands->setPipeline(pipeline.get());
+    const RenderVertexBufferView vertexView(vertexBuffer->at(0), sizeof(vertices));
+    commands->setVertexBuffers(0, &vertexView, 1, &inputSlot);
+    commands->drawInstanced(3, 1, 0, 0);
+    commands->end();
+
+    auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
+    if (!native || !native->isExecutable()) {
+        std::fprintf(stderr, "Graphics pipeline smoke: %s\n",
+            native ? native->getError().c_str() : "command-list type mismatch");
+        return false;
+    }
+    const RenderCommandList *list = commands.get();
+    queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
+    queue->waitForCommandFence(fence);
+    return true;
 }
 
 static bool runBindlessRemapSmoke(RenderDevice *device,
@@ -257,6 +363,8 @@ int main() {
     auto fence = device->createCommandFence();
     auto timestamps = device->createQueryPool(2);
     if (!queue || !fence || !timestamps) return fail(21, "create direct queue/fence/query pool");
+    if (!runGraphicsPipelineSmoke(device.get(), queue.get(), fence.get()))
+        return fail(49, "DXBC shader creation, graphics pipeline and draw submission");
     if (!runBindlessRemapSmoke(device.get(), queue.get(), fence.get(), timestamps.get()))
         return fail(47, "main/gamma/copy/ImGui bindless descriptor remapping");
     if (!runCopyQueueSmoke(device.get(), fence.get()))
