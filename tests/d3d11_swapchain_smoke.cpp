@@ -281,8 +281,12 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     msaaPipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
     msaaPipelineDesc.dynamicDepthBiasEnabled = true;
     auto msaaPipeline = device->createGraphicsPipeline(msaaPipelineDesc);
+    RenderGraphicsPipelineDesc uiPipelineDesc = msaaPipelineDesc;
+    uiPipelineDesc.pipelineLayout = uiLayout.get();
+    auto uiPipeline = device->createGraphicsPipeline(uiPipelineDesc);
     if (!msaaVertexShader || !msaaPixelShader || !msaaTarget ||
-        !msaaSourceFramebuffer || !msaaTargetFramebuffer || !msaaPipeline)
+        !msaaSourceFramebuffer || !msaaTargetFramebuffer ||
+        !msaaPipeline || !uiPipeline)
         return false;
     constexpr uint32_t logicalTextureIndex = 12345;
     constexpr uint32_t logicalTexture3DIndex = 23456;
@@ -393,6 +397,12 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setScissors(RenderRect(0, 0, 2, 2));
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
     commands->drawInstanced(3, 1, 0, 0);
+
+    // The real renderer switches from the game layout to the ImGui layout in
+    // one command list. The old graphics pipeline must be invalidated, not
+    // cause the layout switch to reject the command list.
+    commands->setGraphicsPipelineLayout(uiLayout.get());
+    commands->setPipeline(uiPipeline.get());
 
     commands->resetQueryPool(timestamps, 0, 2);
     commands->writeTimestamp(timestamps, 0);
