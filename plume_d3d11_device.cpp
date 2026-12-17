@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <sstream>
 #include <vector>
 
 namespace plume {
@@ -36,7 +35,7 @@ void setError(std::string *out, const std::string &message) {
 } // namespace
 
 bool D3D11DeviceContext::isValid() const noexcept {
-    return factory && adapter && device && immediateContext;
+    return factory && device && immediateContext;
 }
 
 bool D3D11DeviceContext::create(D3D11DeviceContext &result,
@@ -131,6 +130,13 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
         hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
             levels.data(), static_cast<UINT>(levels.size()), D3D11_SDK_VERSION,
             &result.device, &result.featureLevel, &result.immediateContext);
+        if (hr == E_INVALIDARG) {
+            result.device.Reset();
+            result.immediateContext.Reset();
+            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+                levels.data() + 1, static_cast<UINT>(levels.size() - 1), D3D11_SDK_VERSION,
+                &result.device, &result.featureLevel, &result.immediateContext);
+        }
     }
 
     if (FAILED(hr) || !result.device || !result.immediateContext) {
