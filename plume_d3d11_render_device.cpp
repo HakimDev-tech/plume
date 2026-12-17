@@ -268,4 +268,5 @@ const std::vector<std::string> &D3D11RenderInterface::getDeviceNames() const {
 const RenderInterfaceCapabilities &D3D11RenderInterface::getCapabilities() const {
     return capabilities;
 }
-\n} // namespace plume
+
+} // namespace plume
