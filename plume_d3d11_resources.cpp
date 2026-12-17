@@ -170,6 +170,10 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         return;
     }
     if (desc.flags & (RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS)) {
+        if (desc.heapType != RenderHeapType::DEFAULT) {
+            error = "Raw SRV/UAV buffers require DEFAULT heap usage in D3D11.";
+            return;
+        }
         if (desc.size % 4 != 0) {
             error = "Raw byte-address buffers require a size divisible by four.";
             return;
@@ -227,9 +231,20 @@ D3D11Texture::D3D11Texture(D3D11DeviceContext *ctx, const RenderTextureDesc &tex
         error = "Texture format has no D3D11 DXGI mapping.";
         return;
     }
+    if (desc.textureArrangement != RenderTextureArrangement::UNKNOWN ||
+        ((desc.flags & RenderTextureFlag::CUBE) && desc.dimension != RenderTextureDimension::TEXTURE_2D) ||
+        ((desc.flags & RenderTextureFlag::DEPTH_TARGET) &&
+         (desc.flags & (RenderTextureFlag::RENDER_TARGET | RenderTextureFlag::UNORDERED_ACCESS)))) {
+        error = "Unsupported texture arrangement or incompatible depth/cube usage flags.";
+        return;
+    }
     const UINT samples = desc.multisampling.sampleCount;
     if (samples != 1 && samples != 2 && samples != 4 && samples != 8) {
         error = "Unsupported D3D11 sample count.";
+        return;
+    }
+    if (samples > 1 && desc.mipLevels != 1) {
+        error = "Multisampled D3D11 textures must have exactly one mip level.";
         return;
     }
     if (desc.dimension != RenderTextureDimension::TEXTURE_2D && samples != 1) {
@@ -314,6 +329,13 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
         desc.format == RenderFormat::UNKNOWN ? td.format : desc.format);
     if (format == DXGI_FORMAT_UNKNOWN) {
         error = "Texture-view format has no DXGI mapping.";
+        return;
+    }
+    if (desc.dimension != RenderTextureDimensionToView(td.dimension) &&
+        !(desc.dimension == RenderTextureViewDimension::TEXTURE_CUBE &&
+          td.dimension == RenderTextureDimension::TEXTURE_2D &&
+          (td.flags & RenderTextureFlag::CUBE))) {
+        error = "Requested texture-view dimension does not match the resource.";
         return;
     }
     const UINT mostDetailedMip = desc.mipSlice;
