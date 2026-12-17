@@ -82,30 +82,53 @@ D3D11CommandList::D3D11CommandList(D3D11CommandQueue *commandQueue)
     valid = true;
 }
 
-void D3D11CommandList::trackUploadBuffer(const D3D11Buffer *buffer) {
-    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return;
+bool D3D11CommandList::trackUploadBuffer(const D3D11Buffer *buffer) {
+    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return true;
     auto *mutableBuffer = const_cast<D3D11Buffer *>(buffer);
     auto it = std::find_if(uploadBuffers.begin(), uploadBuffers.end(),
         [&](const UploadBufferUse &use) { return use.buffer == mutableBuffer; });
     if (it == uploadBuffers.end()) {
-        uploadBuffers.push_back({ mutableBuffer, true, {} });
-    } else {
-        it->flushPrimary = true;
+        UploadBufferUse use;
+        use.buffer = mutableBuffer;
+        use.constantPageVersions.assign(buffer->constantPages.size(), ~uint64_t(0));
+        uploadBuffers.emplace_back(std::move(use));
+        it = std::prev(uploadBuffers.end());
     }
+    if (it->primaryVersion != buffer->uploadVersion) {
+        if (!mutableBuffer->flushUploadData(deferredContext.Get())) {
+            reject("flushing a persistently mapped D3D11 vertex/index/copy upload buffer failed");
+            return false;
+        }
+        it->primaryVersion = buffer->uploadVersion;
+    }
+    return true;
 }
 
-void D3D11CommandList::trackConstantPage(
+bool D3D11CommandList::trackConstantPage(
     const D3D11Buffer *buffer, uint32_t pageIndex) {
-    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return;
+    if (!buffer || buffer->desc.heapType != RenderHeapType::UPLOAD) return true;
     auto *mutableBuffer = const_cast<D3D11Buffer *>(buffer);
+    if (pageIndex >= buffer->constantPages.size()) {
+        reject("constant upload page index is out of range");
+        return false;
+    }
     auto it = std::find_if(uploadBuffers.begin(), uploadBuffers.end(),
         [&](const UploadBufferUse &use) { return use.buffer == mutableBuffer; });
     if (it == uploadBuffers.end()) {
-        uploadBuffers.push_back({ mutableBuffer, false, { pageIndex } });
-    } else if (std::find(it->constantPages.begin(), it->constantPages.end(),
-                         pageIndex) == it->constantPages.end()) {
-        it->constantPages.push_back(pageIndex);
+        UploadBufferUse use;
+        use.buffer = mutableBuffer;
+        use.constantPageVersions.assign(buffer->constantPages.size(), ~uint64_t(0));
+        uploadBuffers.emplace_back(std::move(use));
+        it = std::prev(uploadBuffers.end());
     }
+    if (it->constantPageVersions[pageIndex] != buffer->uploadVersion) {
+        if (!mutableBuffer->flushConstantPage(pageIndex, deferredContext.Get())) {
+            reject("flushing a persistently mapped D3D11 constant-buffer page failed");
+            return false;
+        }
+        it->constantPageVersions[pageIndex] = buffer->uploadVersion;
+    }
+    return true;
 }
 
 void D3D11CommandList::reject(const std::string &operation) noexcept {
@@ -130,6 +153,7 @@ void D3D11CommandList::begin() {
     graphicsPushConstantData.clear();
     std::fill(std::begin(boundGraphicsDescriptorSets),
               std::end(boundGraphicsDescriptorSets), nullptr);
+    uploadBuffers.clear();
     recording = true;
     executable = false;
     error.clear();
@@ -143,24 +167,6 @@ void D3D11CommandList::end() {
 
     recording = false;
     if (!valid) return;
-
-    // UploadAllocator in UnleashedRecomp intentionally keeps upload buffers
-    // persistently mapped in its CPU mirror. Map the native dynamic resources
-    // on this deferred context so WRITE_DISCARD versions are captured by this
-    // command list instead of racing through the shared immediate context.
-    for (const UploadBufferUse &use : uploadBuffers) {
-        if (!use.buffer ||
-            (use.flushPrimary && !use.buffer->flushUploadData(deferredContext.Get()))) {
-            reject("flushing a persistently mapped D3D11 vertex/index/copy upload buffer failed");
-            return;
-        }
-        for (uint32_t page : use.constantPages) {
-            if (!use.buffer->flushConstantPage(page, deferredContext.Get())) {
-                reject("flushing a persistently mapped D3D11 constant-buffer page failed");
-                return;
-            }
-        }
-    }
 
     const HRESULT hr = deferredContext->FinishCommandList(FALSE, &finishedCommands);
     if (FAILED(hr) || !finishedCommands) {
@@ -444,7 +450,7 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
         const UINT slot = entry.slot;
         switch (entry.type) {
         case RenderDescriptorRangeType::CONSTANT_BUFFER: {
-            trackConstantPage(entry.sourceBuffer, 0);
+            if (!trackConstantPage(entry.sourceBuffer, 0)) return;
             ID3D11Buffer *buffer = entry.constantBuffer.Get();
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
             deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
@@ -696,7 +702,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         reject("root CBV offset does not resolve to a valid D3D11 64-KiB constant page");
         return;
     }
-    trackConstantPage(buffer, constantPage);
+    if (!trackConstantPage(buffer, constantPage)) return;
 
     Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
     deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
@@ -734,7 +740,7 @@ void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
         reject("setIndexBuffer requires a valid buffer, supported index format and in-bounds range");
         return;
     }
-    trackUploadBuffer(buffer);
+    if (!trackUploadBuffer(buffer)) return;
     deferredContext->IASetIndexBuffer(buffer->resource.Get(), format,
                                       static_cast<UINT>(view->buffer.offset));
 }
@@ -758,7 +764,7 @@ void D3D11CommandList::setVertexBuffers(uint32_t startSlot,
             reject("setVertexBuffers contains an invalid buffer/range");
             return;
         }
-        trackUploadBuffer(buffer);
+        if (!trackUploadBuffer(buffer)) return;
         buffers[i] = buffer->resource.Get();
         offsets[i] = static_cast<UINT>(views[i].buffer.offset);
         bool found = false;
@@ -880,7 +886,7 @@ void D3D11CommandList::copyBufferRegion(
         reject("copyBufferRegion has incompatible resources, heap types or out-of-range byte offsets");
         return;
     }
-    trackUploadBuffer(src);
+    if (!trackUploadBuffer(src)) return;
     D3D11_BOX sourceBox = {};
     sourceBox.left = static_cast<UINT>(srcReference.offset);
     sourceBox.right = static_cast<UINT>(srcReference.offset + size);
