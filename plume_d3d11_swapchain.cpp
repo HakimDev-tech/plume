@@ -124,15 +124,34 @@ bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
     releaseBackBuffers();
     context->immediateContext->ClearState();
     context->immediateContext->Flush();
-    if (FAILED(swapChain->ResizeBuffers(0, width, height, format, flags))) return false;
+    HRESULT hr = swapChain->ResizeBuffers(0, width, height, format, flags);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "D3D11 DXGI ResizeBuffers failed (HRESULT=0x%08lX).\\n",
+            static_cast<unsigned long>(hr));
+        return false;
+    }
 
     DXGI_SWAP_CHAIN_DESC1 desc = {};
-    if (FAILED(swapChain->GetDesc1(&desc))) return false;
+    hr = swapChain->GetDesc1(&desc);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "D3D11 DXGI GetDesc1 failed (HRESULT=0x%08lX).\\n",
+            static_cast<unsigned long>(hr));
+        return false;
+    }
     backBuffers.resize(desc.BufferCount);
     for (UINT i = 0; i < desc.BufferCount; ++i) {
-        if (FAILED(swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture))) ||
-            FAILED(context->device->CreateRenderTargetView(backBuffers[i].texture.Get(),
-                nullptr, &backBuffers[i].renderTargetView))) {
+        hr = swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture));
+        if (FAILED(hr)) {
+            std::fprintf(stderr, "D3D11 DXGI GetBuffer(%u) failed (HRESULT=0x%08lX).\\n",
+                i, static_cast<unsigned long>(hr));
+            releaseBackBuffers();
+            return false;
+        }
+        hr = context->device->CreateRenderTargetView(backBuffers[i].texture.Get(),
+            nullptr, &backBuffers[i].renderTargetView);
+        if (FAILED(hr)) {
+            std::fprintf(stderr, "D3D11 DXGI CreateRenderTargetView(%u) failed (HRESULT=0x%08lX).\\n",
+                i, static_cast<unsigned long>(hr));
             releaseBackBuffers();
             return false;
         }
