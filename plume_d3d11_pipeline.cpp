@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <set>
+#include <tuple>
 
 namespace plume {
 namespace {
@@ -148,9 +149,12 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
             descriptorSetRanges.back().push_back(entry);
         }
     }
-    // DXBC shader model 5.0 has no register spaces. Reject slot aliases
-    // across sets instead of allowing later descriptor binds to overwrite earlier ones.
-    std::set<std::pair<uint32_t, uint32_t>> occupied;
+    // DXBC shader model 5.0 has no register spaces. Reject aliases
+    // within the same stage instead of silently overwriting bound resources.
+    std::set<std::tuple<uint32_t, uint32_t, uint32_t>> occupied;
+    auto reserveSlot = [&](uint32_t space, uint32_t slot, uint32_t stage) {
+        return occupied.emplace(space, slot, stage).second;
+    };
     for (const auto &set : descriptorSetRanges) {
         for (const auto &range : set) {
             const uint32_t space = range.type == RenderDescriptorRangeType::CONSTANT_BUFFER ? 0u :
@@ -163,23 +167,29 @@ D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
                 return;
             }
             for (uint32_t i = 0; i < range.count; ++i) {
-                if (!occupied.emplace(space, range.binding + i).second) {
-                    error = "Descriptor sets overlap shader registers; DXBC has no register-space support.";
-                    return;
+                for (uint32_t stage : {1u, 2u, 4u}) {
+                    if (!reserveSlot(space, range.binding + i, stage)) {
+                        error = "Descriptor sets overlap shader registers; DXBC has no register-space support.";
+                        return;
+                    }
                 }
             }
         }
     }
     for (const auto &range : pushConstantRanges) {
-        if (!occupied.emplace(0u, range.binding).second) {
-            error = "Push-constant CBV overlaps another constant-buffer register.";
-            return;
+        for (uint32_t stage : {1u, 2u, 4u}) {
+            if ((range.stageFlags & stage) && !reserveSlot(0u, range.binding, stage)) {
+                error = "Push-constant CBV overlaps another constant-buffer register.";
+                return;
+            }
         }
     }
     for (const auto &root : rootDescriptors) {
-        if (!occupied.emplace(0u, root.shaderRegister).second) {
-            error = "Root CBV overlaps another constant-buffer register.";
-            return;
+        for (uint32_t stage : {1u, 2u, 4u}) {
+            if (!reserveSlot(0u, root.shaderRegister, stage)) {
+                error = "Root CBV overlaps another constant-buffer register.";
+                return;
+            }
         }
     }
     valid = true;
