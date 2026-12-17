@@ -254,7 +254,7 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
                                                 uint32_t setIndex) {
     auto *native = dynamic_cast<D3D11DescriptorSet *>(descriptorSet);
     if (!recording || !valid || !deferredContext || !activeGraphicsPipelineLayout ||
-        !native || !native->valid ||
+        !native || !native->valid || native->context != queue->deviceContext ||
         setIndex >= activeGraphicsPipelineLayout->descriptorSetRanges.size()) {
         reject("setGraphicsDescriptorSet requires a valid descriptor set and matching pipeline layout");
         return;
@@ -337,7 +337,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
     }
     const auto &root = activeGraphicsPipelineLayout->rootDescriptors[rootDescriptorIndex];
     auto *buffer = dynamic_cast<const D3D11Buffer *>(reference.ref);
-    if (!buffer || !buffer->valid || !(buffer->desc.flags & RenderBufferFlag::CONSTANT) ||
+    if (!buffer || !buffer->valid || buffer->context != queue->deviceContext || !(buffer->desc.flags & RenderBufferFlag::CONSTANT) ||
         reference.offset >= buffer->desc.size || (reference.offset & 15u)) {
         reject("root CBV requires a valid constant buffer and 16-byte-aligned in-range offset");
         return;
@@ -379,7 +379,7 @@ void D3D11CommandList::setIndexBuffer(const RenderIndexBufferView *view) {
                          view->format == RenderFormat::R32_UINT ? DXGI_FORMAT_R32_UINT :
                          DXGI_FORMAT_UNKNOWN;
     const UINT indexAlignment = view->format == RenderFormat::R16_UINT ? 2u : 4u;
-    if (!buffer || !buffer->valid || format == DXGI_FORMAT_UNKNOWN || !view->size ||
+    if (!buffer || !buffer->valid || buffer->context != queue->deviceContext || format == DXGI_FORMAT_UNKNOWN || !view->size ||
         view->buffer.offset > UINT32_MAX || (view->buffer.offset % indexAlignment) ||
         view->buffer.offset > buffer->desc.size ||
         view->size > buffer->desc.size - view->buffer.offset) {
@@ -403,7 +403,7 @@ void D3D11CommandList::setVertexBuffers(uint32_t startSlot,
     std::vector<UINT> strides(viewCount, 0), offsets(viewCount, 0);
     for (uint32_t i = 0; i < viewCount; ++i) {
         auto *buffer = dynamic_cast<const D3D11Buffer *>(views[i].buffer.ref);
-        if (!buffer || !buffer->valid || views[i].buffer.offset > UINT32_MAX ||
+        if (!buffer || !buffer->valid || buffer->context != queue->deviceContext || views[i].buffer.offset > UINT32_MAX ||
             views[i].buffer.offset > buffer->desc.size ||
             views[i].size > buffer->desc.size - views[i].buffer.offset) {
             reject("setVertexBuffers contains an invalid buffer/range");
@@ -456,7 +456,7 @@ void D3D11CommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
         return;
     }
     auto *native = dynamic_cast<const D3D11Framebuffer *>(framebuffer);
-    if (!native || !native->valid) { reject("setFramebuffer requires a valid D3D11 framebuffer"); return; }
+    if (!native || !native->valid || native->context != queue->deviceContext) { reject("setFramebuffer requires a valid same-device D3D11 framebuffer"); return; }
     std::vector<ID3D11RenderTargetView *> targets;
     targets.reserve(native->colorViews.size());
     for (const auto &view : native->colorViews) targets.push_back(view.Get());
