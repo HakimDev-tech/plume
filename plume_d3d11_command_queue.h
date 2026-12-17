@@ -30,6 +30,8 @@ struct D3D11CommandList final : RenderCommandList {
     const D3D11Framebuffer *activeFramebuffer = nullptr;
     std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> graphicsPushConstantBuffers;
     std::vector<std::vector<uint8_t>> graphicsPushConstantData;
+    D3D11DescriptorSet *boundGraphicsDescriptorSets[4] = {};
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> remappedSharedConstantBuffers;
 
     explicit D3D11CommandList(D3D11CommandQueue *queue);
     ~D3D11CommandList() override = default;
