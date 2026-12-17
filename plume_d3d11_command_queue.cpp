@@ -873,7 +873,9 @@ void D3D11CommandList::copyTextureRegion(
             src->desc.heapType != RenderHeapType::UPLOAD ||
             srcLocation.placedFootprint.format != dst->desc.format ||
             !footprint.width || !footprint.height || !footprint.depth ||
-            !footprint.rowWidth || footprint.rowWidth < footprint.width) {
+            !footprint.rowWidth || footprint.rowWidth <
+                (footprint.width + RenderFormatBlockWidth(footprint.format) - 1) /
+                    RenderFormatBlockWidth(footprint.format)) {
             reject("copyTextureRegion placed footprint requires a compatible D3D11 upload buffer");
             return;
         }
@@ -881,8 +883,10 @@ void D3D11CommandList::copyTextureRegion(
         const uint32_t blockWidth = RenderFormatBlockWidth(footprint.format);
         const uint32_t blockHeight = blockWidth;
         const uint32_t blockBytes = RenderFormatSize(footprint.format);
-        const uint64_t rowPitch = ((static_cast<uint64_t>(footprint.rowWidth) +
-            blockWidth - 1) / blockWidth) * blockBytes;
+        // RHI rowWidth is expressed in format blocks (texels for 1x1
+        // formats, 4x4 blocks for BC formats), matching RenderFormatSize().
+        const uint64_t rowPitch =
+            static_cast<uint64_t>(footprint.rowWidth) * blockBytes;
         const uint64_t rowCount = (static_cast<uint64_t>(footprint.height) +
             blockHeight - 1) / blockHeight;
         const uint64_t slicePitch = rowPitch * rowCount;
