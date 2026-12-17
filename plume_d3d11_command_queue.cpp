@@ -265,9 +265,23 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
         switch (entry.type) {
         case RenderDescriptorRangeType::CONSTANT_BUFFER: {
             ID3D11Buffer *buffer = entry.constantBuffer.Get();
-            deferredContext->VSSetConstantBuffers(slot, 1, &buffer);
-            deferredContext->GSSetConstantBuffers(slot, 1, &buffer);
-            deferredContext->PSSetConstantBuffers(slot, 1, &buffer);
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+            deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
+            if (context1) {
+                const UINT first = 0;
+                const UINT count = entry.numConstants;
+                context1->VSSetConstantBuffers1(slot, 1, &buffer, &first, &count);
+                context1->GSSetConstantBuffers1(slot, 1, &buffer, &first, &count);
+                context1->PSSetConstantBuffers1(slot, 1, &buffer, &first, &count);
+            } else {
+                if (entry.numConstants * 16u > 65536u) {
+                    reject("constant-buffer descriptor exceeds D3D11.0 limits");
+                    return;
+                }
+                deferredContext->VSSetConstantBuffers(slot, 1, &buffer);
+                deferredContext->GSSetConstantBuffers(slot, 1, &buffer);
+                deferredContext->PSSetConstantBuffers(slot, 1, &buffer);
+            }
             break;
         }
         case RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER: {
