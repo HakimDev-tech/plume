@@ -109,7 +109,7 @@ target_include_directories(plume PUBLIC
 )
 
 if(WIN32)
-    target_link_libraries(plume PUBLIC d3d11 dxgi dxguid)
+    target_link_libraries(plume PUBLIC d3d11 dxgi dxguid d3dcompiler)
     target_include_directories(plume PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/include
     )
