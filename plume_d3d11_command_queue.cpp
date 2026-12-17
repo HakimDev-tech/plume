@@ -543,7 +543,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
         !boundGraphicsDescriptorSets[1] && !boundGraphicsDescriptorSets[2] &&
         !boundGraphicsDescriptorSets[3] &&
-        buffer->desc.heapType == RenderHeapType::UPLOAD &&
+        buffer->desc.heapType == RenderHeapType::UPLOAD && !buffer->uploadMapped &&
         reference.offset <= buffer->uploadData.size() &&
         sizeof(GammaConstantsLayout) <= buffer->uploadData.size() - reference.offset) {
         GammaConstantsLayout constants = {};
