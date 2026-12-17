@@ -29,8 +29,9 @@ struct D3D11Buffer final : RenderBuffer {
     D3D11Buffer(D3D11DeviceContext *context, const RenderBufferDesc &desc,
                 const void *initialData = nullptr);
     void *map(uint32_t subresource = 0, const RenderRange *readRange = nullptr) override;
-    bool flushUploadData() noexcept;
-    bool flushConstantPage(uint32_t pageIndex) noexcept;
+    bool flushUploadData(ID3D11DeviceContext *recordingContext = nullptr) noexcept;
+    bool flushConstantPage(uint32_t pageIndex,
+                           ID3D11DeviceContext *recordingContext = nullptr) noexcept;
     ID3D11Buffer *getConstantPage(uint64_t offset, UINT &firstConstant,
                                   UINT &numConstants, uint32_t &pageIndex) noexcept;
     void unmap(uint32_t subresource = 0, const RenderRange *writtenRange = nullptr) override;
