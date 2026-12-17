@@ -34,8 +34,8 @@ struct D3D11CommandList final : RenderCommandList {
     Microsoft::WRL::ComPtr<ID3D11Buffer> remappedSharedConstantBuffer;
     struct UploadBufferUse {
         D3D11Buffer *buffer = nullptr;
-        bool flushPrimary = false;
-        std::vector<uint32_t> constantPages;
+        uint64_t primaryVersion = ~uint64_t(0);
+        std::vector<uint64_t> constantPageVersions;
     };
     std::vector<UploadBufferUse> uploadBuffers;
 
@@ -87,8 +87,8 @@ struct D3D11CommandList final : RenderCommandList {
 
 private:
     void reject(const std::string &operation) noexcept;
-    void trackUploadBuffer(const D3D11Buffer *buffer);
-    void trackConstantPage(const D3D11Buffer *buffer, uint32_t pageIndex);
+    bool trackUploadBuffer(const D3D11Buffer *buffer);
+    bool trackConstantPage(const D3D11Buffer *buffer, uint32_t pageIndex);
 };
 
 struct D3D11CommandQueue final : RenderCommandQueue {
