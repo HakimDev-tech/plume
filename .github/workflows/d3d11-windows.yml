@@ -6,6 +6,7 @@ on:
       - "CMakeLists.txt"
       - "plume_d3d11_*"
       - "plume_render_interface*.h"
+      - "tests/d3d11_swapchain_smoke.cpp"
       - ".github/workflows/d3d11-windows.yml"
   pull_request:
     paths:
@@ -23,6 +24,6 @@ jobs:
         with:
           submodules: recursive
       - name: Configure
-        run: cmake -S . -B build -A x64 -DPLUME_BUILD_EXAMPLES=OFF
+        run: cmake -S . -B build -A x64 -DPLUME_BUILD_EXAMPLES=OFF -DPLUME_BUILD_D3D11_SMOKE_TEST=ON
       - name: Build Plume
-        run: cmake --build build --config Release --target plume --parallel
+        run: cmake --build build --config Release --target plume plume_d3d11_swapchain_smoke --parallel
