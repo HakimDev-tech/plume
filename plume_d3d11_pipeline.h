@@ -6,6 +6,10 @@
 
 #include "plume_d3d11_resources.h"
 
+#include <map>
+#include <mutex>
+#include <tuple>
+
 namespace plume {
 
 struct D3D11PipelineLayout final : RenderPipelineLayout {
@@ -26,6 +30,11 @@ struct D3D11GraphicsPipeline final : RenderPipeline {
     Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
     Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;
+    D3D11_RASTERIZER_DESC rasterizerDesc = {};
+    bool dynamicDepthBiasEnabled = false;
+    std::mutex rasterizerStateMutex;
+    std::map<std::tuple<INT, float, float>,
+        Microsoft::WRL::ComPtr<ID3D11RasterizerState>> dynamicRasterizerStates;
     Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthStencilState;
     std::vector<RenderInputSlot> inputSlots;
