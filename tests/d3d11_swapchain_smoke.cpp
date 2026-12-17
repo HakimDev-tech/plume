@@ -279,6 +279,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     msaaPipelineDesc.pixelShader = msaaPixelShader.get();
     msaaPipelineDesc.renderTargetCount = 1;
     msaaPipelineDesc.renderTargetFormat[0] = RenderFormat::R8G8B8A8_UNORM;
+    msaaPipelineDesc.dynamicDepthBiasEnabled = true;
     auto msaaPipeline = device->createGraphicsPipeline(msaaPipelineDesc);
     if (!msaaVertexShader || !msaaPixelShader || !msaaTarget ||
         !msaaSourceFramebuffer || !msaaTargetFramebuffer || !msaaPipeline)
@@ -386,6 +387,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
     commands->setGraphicsDescriptorSet(samplers.get(), 3);
     commands->setPipeline(msaaPipeline.get());
+    commands->setDepthBias(1.0f, 0.0f, 0.0f);
+    commands->setDepthBias(1.0f, 0.0f, 0.0f); // Cached state reuse.
     commands->setViewports(RenderViewport(0.0f, 0.0f, 4.0f, 4.0f));
     commands->setGraphicsPushConstants(0, &copyTextureIndex, 0, sizeof(copyTextureIndex));
     commands->drawInstanced(3, 1, 0, 0);
