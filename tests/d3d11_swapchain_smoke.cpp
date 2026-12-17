@@ -9,6 +9,7 @@
 #include <vector>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <d3dcompiler.h>
 
 using namespace plume;
