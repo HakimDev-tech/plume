@@ -170,12 +170,13 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         return;
     }
 
-    if ((desc.flags & RenderBufferFlag::CONSTANT) &&
+    const bool hasConstantUsage = (desc.flags & RenderBufferFlag::CONSTANT) != 0;
+    if (hasConstantUsage &&
         ((native.ByteWidth % 16 != 0) ||
-         (desc.flags & (RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX |
-                        RenderBufferFlag::STORAGE | RenderBufferFlag::FORMATTED |
-                        RenderBufferFlag::UNORDERED_ACCESS)))) {
-        error = "D3D11 constant buffers require 16-byte size alignment and cannot combine with other bind usages.";
+         (desc.flags & (RenderBufferFlag::STORAGE | RenderBufferFlag::FORMATTED |
+                        RenderBufferFlag::UNORDERED_ACCESS)) ||
+         desc.heapType == RenderHeapType::READBACK)) {
+        error = "D3D11 constant buffers require 16-byte alignment and cannot use storage/UAV/readback flags.";
         return;
     }
     if (desc.flags & (RenderBufferFlag::FORMATTED | RenderBufferFlag::DEVICE_ADDRESSABLE |
@@ -203,13 +204,50 @@ D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &buffer
         if (initialData) std::memcpy(uploadData.data(), initialData, uploadData.size());
     }
 
+    // D3D11 forbids combining CONSTANT_BUFFER with vertex/index/SRV bind flags.
+    // Keep the logical RHI buffer as the vertex/index/copy resource and create
+    // independent 64-KiB CBV pages for root descriptors and constant ranges.
+    const UINT primaryBindFlags = native.BindFlags &
+        ~static_cast<UINT>(D3D11_BIND_CONSTANT_BUFFER);
+    native.BindFlags = primaryBindFlags;
     D3D11_SUBRESOURCE_DATA data = {};
     data.pSysMem = initialData;
-    const HRESULT hr = context->device->CreateBuffer(&native, initialData ? &data : nullptr, &resource);
-    if (FAILED(hr)) {
+    const HRESULT hr = context->device->CreateBuffer(
+        &native, initialData ? &data : nullptr, &resource);
+    if (FAILED(hr) || !resource) {
         error = "ID3D11Device::CreateBuffer failed (HRESULT=" +
             std::to_string(static_cast<unsigned long>(hr)) + ").";
         return;
+    }
+
+    if (hasConstantUsage) {
+        constexpr uint64_t pageSize = 65536;
+        const uint64_t pageCount = (desc.size + pageSize - 1) / pageSize;
+        constantPages.reserve(static_cast<size_t>(pageCount));
+        for (uint64_t page = 0; page < pageCount; ++page) {
+            const uint64_t pageOffset = page * pageSize;
+            const UINT byteWidth = static_cast<UINT>(
+                std::min<uint64_t>(pageSize, desc.size - pageOffset));
+            D3D11_BUFFER_DESC constantDesc = {};
+            constantDesc.ByteWidth = byteWidth;
+            constantDesc.Usage = native.Usage;
+            constantDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constantDesc.CPUAccessFlags = native.CPUAccessFlags;
+            D3D11_SUBRESOURCE_DATA constantData = {};
+            constantData.pSysMem = initialData
+                ? static_cast<const uint8_t *>(initialData) + pageOffset : nullptr;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> pageBuffer;
+            const HRESULT pageHr = context->device->CreateBuffer(
+                &constantDesc, initialData ? &constantData : nullptr, &pageBuffer);
+            if (FAILED(pageHr) || !pageBuffer) {
+                error = "Creating a D3D11 64-KiB constant-buffer page failed (HRESULT=" +
+                    std::to_string(static_cast<unsigned long>(pageHr)) + ").";
+                constantPages.clear();
+                resource.Reset();
+                return;
+            }
+            constantPages.push_back(std::move(pageBuffer));
+        }
     }
     valid = true;
 }
@@ -245,6 +283,41 @@ bool D3D11Buffer::flushUploadData() noexcept {
     return true;
 }
 
+bool D3D11Buffer::flushConstantPage(uint32_t pageIndex) noexcept {
+    if (!valid || !context || !context->immediateContext ||
+        desc.heapType != RenderHeapType::UPLOAD ||
+        pageIndex >= constantPages.size() || uploadData.size() != desc.size)
+        return false;
+    constexpr uint64_t pageSize = 65536;
+    const uint64_t offset = static_cast<uint64_t>(pageIndex) * pageSize;
+    const size_t byteCount = static_cast<size_t>(
+        std::min<uint64_t>(pageSize, desc.size - offset));
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->immediateContext->Map(constantPages[pageIndex].Get(), 0,
+            D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    std::memcpy(mapped.pData, uploadData.data() + offset, byteCount);
+    context->immediateContext->Unmap(constantPages[pageIndex].Get(), 0);
+    return true;
+}
+
+ID3D11Buffer *D3D11Buffer::getConstantPage(
+    uint64_t offset, UINT &firstConstant, UINT &numConstants,
+    uint32_t &pageIndex) const noexcept {
+    if (!valid || constantPages.empty() || offset >= desc.size || (offset & 15u))
+        return nullptr;
+    constexpr uint64_t pageSize = 65536;
+    pageIndex = static_cast<uint32_t>(offset / pageSize);
+    const uint64_t pageOffset = offset % pageSize;
+    const uint64_t pageBytes = std::min<uint64_t>(pageSize, desc.size -
+        static_cast<uint64_t>(pageIndex) * pageSize);
+    firstConstant = static_cast<UINT>(pageOffset / 16u);
+    numConstants = static_cast<UINT>((pageBytes - pageOffset) / 16u);
+    if (pageIndex >= constantPages.size() || !numConstants ||
+        numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) return nullptr;
+    return constantPages[pageIndex].Get();
+}
+
 void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType == RenderHeapType::DEFAULT) return;
@@ -257,6 +330,8 @@ void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     if (desc.heapType == RenderHeapType::UPLOAD) {
         if (!uploadMapped) return;
         flushUploadData();
+        for (uint32_t page = 0; page < constantPages.size(); ++page)
+            flushConstantPage(page);
         uploadMapped = false;
     }
 }
@@ -266,8 +341,10 @@ std::unique_ptr<RenderBufferFormattedView> D3D11Buffer::createBufferFormattedVie
 }
 
 void D3D11Buffer::setName(const std::string &name) {
-    if (resource) {
-        resource->SetPrivateData(WKPDID_D3DDebugObjectName,
+    if (resource) resource->SetPrivateData(WKPDID_D3DDebugObjectName,
+        static_cast<UINT>(name.size()), name.data());
+    for (auto &page : constantPages) {
+        if (page) page->SetPrivateData(WKPDID_D3DDebugObjectName,
             static_cast<UINT>(name.size()), name.data());
     }
 }
@@ -894,7 +971,12 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
             error = "Constant-buffer descriptor size is invalid for D3D11.";
             return;
         }
-        entry.constantBuffer = native->resource;
+        if (native->constantPages.empty() || size > 65536) {
+            error = "D3D11 constant-buffer descriptors require a dedicated constant page no larger than 64 KiB.";
+            return;
+        }
+        entry.constantBuffer = native->constantPages[0];
+        entry.sourceBuffer = native;
         entry.numConstants = static_cast<UINT>(size / 16);
         entry.fullBufferRange = size == native->desc.size;
         entry.assigned = true;
