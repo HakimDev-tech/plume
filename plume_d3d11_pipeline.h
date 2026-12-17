@@ -20,6 +20,7 @@ struct D3D11PipelineLayout final : RenderPipelineLayout {
 
 struct D3D11GraphicsPipeline final : RenderPipeline {
     D3D11DeviceContext *context = nullptr;
+    const D3D11PipelineLayout *pipelineLayout = nullptr;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader;
     Microsoft::WRL::ComPtr<ID3D11GeometryShader> geometryShader;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
