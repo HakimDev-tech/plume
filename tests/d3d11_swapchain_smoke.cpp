@@ -67,7 +67,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     constexpr uint32_t logicalTextureIndex = 12345;
     constexpr uint32_t logicalTexture3DIndex = 23456;
     constexpr uint32_t logicalTextureCubeIndex = 34567;
-    constexpr uint32_t logicalSamplerIndex = 54321;
+    constexpr uint32_t logicalSamplerIndex = 543;
     textures2D->setTexture(0, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures2D->setTexture(logicalTextureIndex, texture2D.get(), RenderTextureLayout::SHADER_READ);
     textures3D->setTexture(0, texture3D.get(), RenderTextureLayout::SHADER_READ);
