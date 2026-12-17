@@ -584,7 +584,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
     UINT firstConstant = 0;
     UINT numConstants = 0;
     uint32_t constantPage = 0;
-    ID3D11Buffer *nativeBuffer = buffer->getConstantPage(
+    ID3D11Buffer *nativeBuffer = const_cast<D3D11Buffer *>(buffer)->getConstantPage(
         reference.offset, firstConstant, numConstants, constantPage);
     if (!nativeBuffer || !numConstants ||
         numConstants > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT) {
