@@ -16,8 +16,7 @@
 
 namespace plume {
 
-// Native DXGI swapchain primitive. It intentionally does not inherit
-// RenderSwapChain until the D3D11 command queue/fence semantics are implemented.
+// Native DXGI swapchain primitive used by D3D11RenderSwapChain.
 struct D3D11NativeSwapChain {
     struct BackBuffer {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
