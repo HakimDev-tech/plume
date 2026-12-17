@@ -145,6 +145,10 @@ void D3D11CommandList::setPipeline(const RenderPipeline *pipeline) {
         reject("setPipeline requires a valid D3D11 graphics pipeline");
         return;
     }
+    if (activeGraphicsPipelineLayout && activeGraphicsPipelineLayout != graphics->pipelineLayout) {
+        reject("graphics pipeline layout does not match the active layout");
+        return;
+    }
     activeGraphicsPipeline = graphics;
     deferredContext->VSSetShader(graphics->vertexShader.Get(), nullptr, 0);
     deferredContext->GSSetShader(graphics->geometryShader.Get(), nullptr, 0);
@@ -164,6 +168,10 @@ void D3D11CommandList::setGraphicsPipelineLayout(const RenderPipelineLayout *lay
     auto *native = dynamic_cast<const D3D11PipelineLayout *>(layout);
     if (!recording || !valid || !deferredContext || !native || !native->valid) {
         reject("setGraphicsPipelineLayout requires a valid D3D11 pipeline layout");
+        return;
+    }
+    if (activeGraphicsPipeline && activeGraphicsPipeline->pipelineLayout != native) {
+        reject("pipeline layout does not match the active graphics pipeline");
         return;
     }
     activeGraphicsPipelineLayout = native;
