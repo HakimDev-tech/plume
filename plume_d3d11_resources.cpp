@@ -926,7 +926,10 @@ D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const 
             i == desc.descriptorRangesCount - 1;
         const uint32_t effectiveCount = isBoundlessRange
             ? desc.boundlessRangeSize : range.count;
-        if (!effectiveCount || range.immutableSampler ||
+        if ((isBoundlessRange &&
+             range.type != RenderDescriptorRangeType::TEXTURE &&
+             range.type != RenderDescriptorRangeType::SAMPLER) ||
+            !effectiveCount || range.immutableSampler ||
             range.binding > UINT_MAX - (isBoundlessRange ? 16u : effectiveCount) ||
             range.type == RenderDescriptorRangeType::UNKNOWN ||
             range.type == RenderDescriptorRangeType::STRUCTURED_BUFFER ||
