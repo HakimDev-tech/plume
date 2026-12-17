@@ -15,6 +15,121 @@ static int fail(int code, const char *stage) {
     return code;
 }
 
+static bool runBindlessRemapSmoke(RenderDevice *device,
+                                  RenderCommandQueue *queue,
+                                  RenderCommandFence *fence) {
+    RenderDescriptorRange textureRange(
+        RenderDescriptorRangeType::TEXTURE, 0, 16);
+    RenderDescriptorRange samplerRange(
+        RenderDescriptorRangeType::SAMPLER, 0, 16);
+    RenderDescriptorSetDesc textureSetDesc(&textureRange, 1, true, 65536);
+    RenderDescriptorSetDesc samplerSetDesc(&samplerRange, 1, true, 1024);
+    RenderDescriptorSetDesc mainSets[] = {
+        textureSetDesc, textureSetDesc, textureSetDesc, samplerSetDesc
+    };
+    RenderRootDescriptorDesc roots[] = {
+        RenderRootDescriptorDesc(0, 4, RenderRootDescriptorType::CONSTANT_BUFFER),
+        RenderRootDescriptorDesc(1, 4, RenderRootDescriptorType::CONSTANT_BUFFER),
+        RenderRootDescriptorDesc(2, 4, RenderRootDescriptorType::CONSTANT_BUFFER)
+    };
+    RenderPushConstantRange copyPush(3, 0, 0, 4, RenderShaderStageFlag::PIXEL);
+    RenderPipelineLayoutDesc mainLayoutDesc(&copyPush, 1, mainSets, 4);
+    mainLayoutDesc.rootDescriptorDescs = roots;
+    mainLayoutDesc.rootDescriptorDescsCount = 3;
+    auto mainLayout = device->createPipelineLayout(mainLayoutDesc);
+    RenderDescriptorSetDesc uiSets[] = { textureSetDesc, samplerSetDesc };
+    RenderPushConstantRange uiPush(0, 0, 0, 40, RenderShaderStageFlag::PIXEL);
+    RenderPipelineLayoutDesc uiLayoutDesc(&uiPush, 1, uiSets, 2);
+    auto uiLayout = device->createPipelineLayout(uiLayoutDesc);
+    auto textures = device->createDescriptorSet(textureSetDesc);
+    auto samplers = device->createDescriptorSet(samplerSetDesc);
+    auto texture = device->createTexture(RenderTextureDesc::Texture2D(
+        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto sampler = device->createSampler(RenderSamplerDesc());
+    auto upload = device->createBuffer(RenderBufferDesc::UploadBuffer(
+        65536, RenderBufferFlag::CONSTANT |
+               RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
+    if (!mainLayout || !uiLayout || !textures || !samplers ||
+        !texture || !sampler || !upload) return false;
+    textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_RESOURCE);
+    samplers->setSampler(0, sampler.get());
+
+    struct SharedConstants {
+        uint32_t texture2DIndices[16];
+        uint32_t texture3DIndices[16];
+        uint32_t textureCubeIndices[16];
+        uint32_t samplerIndices[16];
+        uint32_t booleans;
+        uint32_t swappedTexcoords;
+        float halfPixelOffsetX;
+        float halfPixelOffsetY;
+        float alphaThreshold;
+    };
+    struct GammaConstants {
+        float gammaR, gammaG, gammaB;
+        uint32_t textureDescriptorIndex;
+        int32_t viewportOffsetX, viewportOffsetY;
+        int32_t viewportWidth, viewportHeight;
+    };
+    static_assert(sizeof(SharedConstants) == 276);
+    static_assert(sizeof(GammaConstants) == 32);
+
+    auto *memory = static_cast<uint8_t *>(upload->map());
+    if (!memory) return false;
+    std::memset(memory, 0, 65536);
+    SharedConstants shared = {};
+    std::memcpy(memory, &shared, sizeof(shared));
+    upload->unmap();
+
+    auto commands = queue->createCommandList();
+    if (!commands) return false;
+    commands->begin();
+
+    // Main game layout: 3 texture spaces + sampler space + shared CBV.
+    commands->setGraphicsPipelineLayout(mainLayout.get());
+    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsDescriptorSet(textures.get(), 1);
+    commands->setGraphicsDescriptorSet(textures.get(), 2);
+    commands->setGraphicsDescriptorSet(samplers.get(), 3);
+    commands->setGraphicsRootDescriptor(2, upload->at(0));
+
+    // Gamma correction: one texture table and a compact 32-byte CBV.
+    memory = static_cast<uint8_t *>(upload->map());
+    if (!memory) return false;
+    GammaConstants gamma = { 1.0f, 1.0f, 1.0f, 0, 0, 0, 4, 4 };
+    std::memset(memory, 0, 65536);
+    std::memcpy(memory, &gamma, sizeof(gamma));
+    upload->unmap();
+    commands->setGraphicsPipelineLayout(mainLayout.get());
+    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsRootDescriptor(2, upload->at(0));
+
+    // Copy shaders: one logical texture index in push constants.
+    const uint32_t copyTextureIndex = 0;
+    commands->setGraphicsPipelineLayout(mainLayout.get());
+    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsPushConstants(0, 0, &copyTextureIndex, sizeof(copyTextureIndex));
+
+    // ImGui: descriptor zero is reserved, so the remapper must choose slot one.
+    const uint32_t imguiTextureIndex = 0x80000000u;
+    commands->setGraphicsPipelineLayout(uiLayout.get());
+    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsDescriptorSet(samplers.get(), 1);
+    commands->setGraphicsPushConstants(0, 36, &imguiTextureIndex, sizeof(imguiTextureIndex));
+
+    commands->end();
+    auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
+    if (!native || !native->isExecutable()) {
+        std::fprintf(stderr, "Bindless remap smoke: %s\\n",
+            native ? native->getError().c_str() : "command-list type mismatch");
+        return false;
+    }
+    const RenderCommandList *list = commands.get();
+    queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
+    queue->waitForCommandFence(fence);
+    return true;
+}
+
 int main() {
     D3D11RenderInterface renderInterface(true);
     auto device = renderInterface.createDevice();
@@ -24,6 +139,8 @@ int main() {
     auto fence = device->createCommandFence();
     auto timestamps = device->createQueryPool(2);
     if (!queue || !fence || !timestamps) return fail(21, "create direct queue/fence/query pool");
+    if (!runBindlessRemapSmoke(device.get(), queue.get(), fence.get()))
+        return fail(47, "main/gamma/copy/ImGui bindless descriptor remapping");
 
     auto target = device->createTexture(
         RenderTextureDesc::ColorTarget(320, 240, RenderFormat::R8G8B8A8_UNORM));
