@@ -11,6 +11,7 @@ namespace plume {
 struct D3D11PipelineLayout final : RenderPipelineLayout {
     std::vector<RenderPushConstantRange> pushConstantRanges;
     std::vector<RenderRootDescriptorDesc> rootDescriptors;
+    std::vector<std::vector<RenderDescriptorRange>> descriptorSetRanges;
     bool valid = false;
     std::string error;
 
