@@ -1,0 +1,498 @@
+// plume
+// Copyright (c) 2024 renderbag and contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE file for details.
+
+#include "plume_d3d11_resources.h"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+
+namespace plume {
+namespace {
+
+UINT bufferBindFlags(RenderBufferFlags flags) {
+    UINT result = 0;
+    if (flags & RenderBufferFlag::VERTEX) result |= D3D11_BIND_VERTEX_BUFFER;
+    if (flags & RenderBufferFlag::INDEX) result |= D3D11_BIND_INDEX_BUFFER;
+    if (flags & RenderBufferFlag::CONSTANT) result |= D3D11_BIND_CONSTANT_BUFFER;
+    if (flags & (RenderBufferFlag::STORAGE | RenderBufferFlag::FORMATTED |
+                 RenderBufferFlag::UNORDERED_ACCESS)) result |= D3D11_BIND_SHADER_RESOURCE;
+    if (flags & RenderBufferFlag::UNORDERED_ACCESS) result |= D3D11_BIND_UNORDERED_ACCESS;
+    return result;
+}
+
+UINT textureBindFlags(RenderTextureFlags flags) {
+    UINT result = D3D11_BIND_SHADER_RESOURCE;
+    if (flags & RenderTextureFlag::RENDER_TARGET) result |= D3D11_BIND_RENDER_TARGET;
+    if (flags & RenderTextureFlag::DEPTH_TARGET) result |= D3D11_BIND_DEPTH_STENCIL;
+    if (flags & (RenderTextureFlag::STORAGE | RenderTextureFlag::UNORDERED_ACCESS))
+        result |= D3D11_BIND_UNORDERED_ACCESS;
+    return result;
+}
+
+bool validTextureShape(const RenderTextureDesc &d) {
+    if (!d.width || !d.height || !d.depth || !d.arraySize || !d.mipLevels)
+        return false;
+    switch (d.dimension) {
+    case RenderTextureDimension::TEXTURE_1D: return d.height == 1 && d.depth == 1;
+    case RenderTextureDimension::TEXTURE_2D: return d.depth == 1;
+    case RenderTextureDimension::TEXTURE_3D: return d.arraySize == 1;
+    default: return false;
+    }
+}
+
+DXGI_FORMAT depthViewFormat(RenderFormat format) {
+    switch (format) {
+    case RenderFormat::D16_UNORM: return DXGI_FORMAT_D16_UNORM;
+    case RenderFormat::D32_FLOAT: return DXGI_FORMAT_D32_FLOAT;
+    case RenderFormat::D32_FLOAT_S8_UINT: return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
+} // namespace
+
+DXGI_FORMAT D3D11ToDXGIFormat(RenderFormat format) noexcept {
+    switch (format) {
+    case RenderFormat::R32G32B32A32_FLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    case RenderFormat::R32G32B32A32_UINT: return DXGI_FORMAT_R32G32B32A32_UINT;
+    case RenderFormat::R32G32B32A32_SINT: return DXGI_FORMAT_R32G32B32A32_SINT;
+    case RenderFormat::R32G32B32_FLOAT: return DXGI_FORMAT_R32G32B32_FLOAT;
+    case RenderFormat::R32G32B32_UINT: return DXGI_FORMAT_R32G32B32_UINT;
+    case RenderFormat::R32G32B32_SINT: return DXGI_FORMAT_R32G32B32_SINT;
+    case RenderFormat::R16G16B16A16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    case RenderFormat::R16G16B16A16_UNORM: return DXGI_FORMAT_R16G16B16A16_UNORM;
+    case RenderFormat::R16G16B16A16_UINT: return DXGI_FORMAT_R16G16B16A16_UINT;
+    case RenderFormat::R16G16B16A16_SNORM: return DXGI_FORMAT_R16G16B16A16_SNORM;
+    case RenderFormat::R16G16B16A16_SINT: return DXGI_FORMAT_R16G16B16A16_SINT;
+    case RenderFormat::R32G32_FLOAT: return DXGI_FORMAT_R32G32_FLOAT;
+    case RenderFormat::R32G32_UINT: return DXGI_FORMAT_R32G32_UINT;
+    case RenderFormat::R32G32_SINT: return DXGI_FORMAT_R32G32_SINT;
+    case RenderFormat::R8G8B8A8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case RenderFormat::R8G8B8A8_UINT: return DXGI_FORMAT_R8G8B8A8_UINT;
+    case RenderFormat::R8G8B8A8_SNORM: return DXGI_FORMAT_R8G8B8A8_SNORM;
+    case RenderFormat::R8G8B8A8_SINT: return DXGI_FORMAT_R8G8B8A8_SINT;
+    case RenderFormat::B8G8R8A8_UNORM: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case RenderFormat::R16G16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
+    case RenderFormat::R16G16_UNORM: return DXGI_FORMAT_R16G16_UNORM;
+    case RenderFormat::R16G16_UINT: return DXGI_FORMAT_R16G16_UINT;
+    case RenderFormat::R16G16_SNORM: return DXGI_FORMAT_R16G16_SNORM;
+    case RenderFormat::R16G16_SINT: return DXGI_FORMAT_R16G16_SINT;
+    case RenderFormat::D32_FLOAT: return DXGI_FORMAT_R32_TYPELESS;
+    case RenderFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
+    case RenderFormat::R32_UINT: return DXGI_FORMAT_R32_UINT;
+    case RenderFormat::R32_SINT: return DXGI_FORMAT_R32_SINT;
+    case RenderFormat::R8G8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
+    case RenderFormat::R8G8_UINT: return DXGI_FORMAT_R8G8_UINT;
+    case RenderFormat::R8G8_SNORM: return DXGI_FORMAT_R8G8_SNORM;
+    case RenderFormat::R8G8_SINT: return DXGI_FORMAT_R8G8_SINT;
+    case RenderFormat::D16_UNORM: return DXGI_FORMAT_R16_TYPELESS;
+    case RenderFormat::R16_FLOAT: return DXGI_FORMAT_R16_FLOAT;
+    case RenderFormat::R16_UNORM: return DXGI_FORMAT_R16_UNORM;
+    case RenderFormat::R16_UINT: return DXGI_FORMAT_R16_UINT;
+    case RenderFormat::R16_SNORM: return DXGI_FORMAT_R16_SNORM;
+    case RenderFormat::R16_SINT: return DXGI_FORMAT_R16_SINT;
+    case RenderFormat::R8_UNORM: return DXGI_FORMAT_R8_UNORM;
+    case RenderFormat::R8_UINT: return DXGI_FORMAT_R8_UINT;
+    case RenderFormat::R8_SNORM: return DXGI_FORMAT_R8_SNORM;
+    case RenderFormat::R8_SINT: return DXGI_FORMAT_R8_SINT;
+    case RenderFormat::B5G6R5_UNORM: return DXGI_FORMAT_B5G6R5_UNORM;
+    case RenderFormat::B5G5R5A1_UNORM: return DXGI_FORMAT_B5G5R5A1_UNORM;
+    case RenderFormat::BC1_UNORM: return DXGI_FORMAT_BC1_UNORM;
+    case RenderFormat::BC1_UNORM_SRGB: return DXGI_FORMAT_BC1_UNORM_SRGB;
+    case RenderFormat::BC2_UNORM: return DXGI_FORMAT_BC2_UNORM;
+    case RenderFormat::BC2_UNORM_SRGB: return DXGI_FORMAT_BC2_UNORM_SRGB;
+    case RenderFormat::BC3_UNORM: return DXGI_FORMAT_BC3_UNORM;
+    case RenderFormat::BC3_UNORM_SRGB: return DXGI_FORMAT_BC3_UNORM_SRGB;
+    case RenderFormat::BC4_UNORM: return DXGI_FORMAT_BC4_UNORM;
+    case RenderFormat::BC4_SNORM: return DXGI_FORMAT_BC4_SNORM;
+    case RenderFormat::BC5_UNORM: return DXGI_FORMAT_BC5_UNORM;
+    case RenderFormat::BC5_SNORM: return DXGI_FORMAT_BC5_SNORM;
+    case RenderFormat::BC6H_UF16: return DXGI_FORMAT_BC6H_UF16;
+    case RenderFormat::BC6H_SF16: return DXGI_FORMAT_BC6H_SF16;
+    case RenderFormat::BC7_UNORM: return DXGI_FORMAT_BC7_UNORM;
+    case RenderFormat::BC7_UNORM_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
+D3D11Buffer::D3D11Buffer(D3D11DeviceContext *ctx, const RenderBufferDesc &bufferDesc,
+                         const void *initialData)
+    : context(ctx), desc(bufferDesc) {
+    if (!context || !context->isValid() || !desc.size ||
+        desc.size > std::numeric_limits<UINT>::max()) {
+        error = "Invalid device or buffer size (D3D11 ByteWidth must fit UINT).";
+        return;
+    }
+
+    D3D11_BUFFER_DESC native = {};
+    native.ByteWidth = static_cast<UINT>(desc.size);
+    native.BindFlags = bufferBindFlags(desc.flags);
+    native.StructureByteStride = 0;
+
+    switch (desc.heapType) {
+    case RenderHeapType::DEFAULT:
+        native.Usage = D3D11_USAGE_DEFAULT;
+        break;
+    case RenderHeapType::UPLOAD:
+    case RenderHeapType::GPU_UPLOAD:
+        native.Usage = D3D11_USAGE_DYNAMIC;
+        native.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        break;
+    case RenderHeapType::READBACK:
+        native.Usage = D3D11_USAGE_STAGING;
+        native.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        native.BindFlags = 0;
+        break;
+    default:
+        error = "Unsupported D3D11 buffer heap type.";
+        return;
+    }
+
+    if ((desc.flags & RenderBufferFlag::CONSTANT) && (native.ByteWidth % 16 != 0)) {
+        error = "D3D11 constant-buffer size must be a multiple of 16 bytes.";
+        return;
+    }
+    if (desc.flags & (RenderBufferFlag::FORMATTED | RenderBufferFlag::STORAGE |
+                      RenderBufferFlag::UNORDERED_ACCESS | RenderBufferFlag::DEVICE_ADDRESSABLE |
+                      RenderBufferFlag::ACCELERATION_STRUCTURE |
+                      RenderBufferFlag::ACCELERATION_STRUCTURE_INPUT |
+                      RenderBufferFlag::ACCELERATION_STRUCTURE_SCRATCH |
+                      RenderBufferFlag::SHADER_BINDING_TABLE)) {
+        error = "Requested buffer flags include a feature not implemented by this D3D11 resource wrapper.";
+        return;
+    }
+
+    D3D11_SUBRESOURCE_DATA data = {};
+    data.pSysMem = initialData;
+    const HRESULT hr = context->device->CreateBuffer(&native, initialData ? &data : nullptr, &resource);
+    if (FAILED(hr)) {
+        error = "ID3D11Device::CreateBuffer failed (HRESULT=" +
+            std::to_string(static_cast<unsigned long>(hr)) + ").";
+        return;
+    }
+    valid = true;
+}
+
+void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
+    if (!valid || !context || !context->immediateContext ||
+        desc.heapType == RenderHeapType::DEFAULT) return nullptr;
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    const D3D11_MAP mode = (desc.heapType == RenderHeapType::READBACK)
+        ? D3D11_MAP_READ : D3D11_MAP_WRITE;
+    if (FAILED(context->immediateContext->Map(resource.Get(), subresource, mode, 0, &mapped)))
+        return nullptr;
+    return mapped.pData;
+}
+
+void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
+    if (valid && context && context->immediateContext &&
+        desc.heapType != RenderHeapType::DEFAULT)
+        context->immediateContext->Unmap(resource.Get(), subresource);
+}
+
+std::unique_ptr<RenderBufferFormattedView> D3D11Buffer::createBufferFormattedView(RenderFormat) {
+    return nullptr;
+}
+
+void D3D11Buffer::setName(const std::string &name) {
+    if (resource) {
+        std::wstring wide(name.begin(), name.end());
+        resource->SetPrivateData(WKPDID_D3DDebugObjectName,
+            static_cast<UINT>(wide.size()), wide.data());
+    }
+}
+
+D3D11Texture::D3D11Texture(D3D11DeviceContext *ctx, const RenderTextureDesc &textureDesc)
+    : context(ctx), desc(textureDesc) {
+    if (!context || !context->isValid() || !validTextureShape(desc)) {
+        error = "Invalid D3D11 device or texture dimensions.";
+        return;
+    }
+    const DXGI_FORMAT format = D3D11ToDXGIFormat(desc.format);
+    if (format == DXGI_FORMAT_UNKNOWN) {
+        error = "Texture format has no D3D11 DXGI mapping.";
+        return;
+    }
+    const UINT samples = desc.multisampling.sampleCount;
+    if (samples != 1 && samples != 2 && samples != 4 && samples != 8) {
+        error = "Unsupported D3D11 sample count.";
+        return;
+    }
+    if (desc.dimension != RenderTextureDimension::TEXTURE_2D && samples != 1) {
+        error = "D3D11 multisampling is supported only for 2D textures.";
+        return;
+    }
+
+    const UINT bindFlags = textureBindFlags(desc.flags);
+    HRESULT hr = E_INVALIDARG;
+    if (desc.dimension == RenderTextureDimension::TEXTURE_1D) {
+        D3D11_TEXTURE1D_DESC native = {};
+        native.Width = desc.width;
+        native.MipLevels = desc.mipLevels;
+        native.ArraySize = desc.arraySize;
+        native.Format = format;
+        native.Usage = D3D11_USAGE_DEFAULT;
+        native.BindFlags = bindFlags;
+        hr = context->device->CreateTexture1D(&native, nullptr, &texture1D);
+        resource = texture1D;
+    } else if (desc.dimension == RenderTextureDimension::TEXTURE_2D) {
+        D3D11_TEXTURE2D_DESC native = {};
+        native.Width = desc.width;
+        native.Height = desc.height;
+        native.MipLevels = desc.mipLevels;
+        native.ArraySize = desc.arraySize;
+        native.Format = format;
+        native.SampleDesc.Count = samples;
+        native.SampleDesc.Quality = 0;
+        native.Usage = D3D11_USAGE_DEFAULT;
+        native.BindFlags = bindFlags;
+        if (desc.flags & RenderTextureFlag::CUBE) {
+            if (desc.arraySize < 6 || desc.arraySize % 6 != 0) {
+                error = "Cube textures require an array size divisible by six.";
+                return;
+            }
+            native.MiscFlags |= D3D11_RESOURCE_MISC_TEXTURECUBE;
+        }
+        hr = context->device->CreateTexture2D(&native, nullptr, &texture2D);
+        resource = texture2D;
+    } else {
+        D3D11_TEXTURE3D_DESC native = {};
+        native.Width = desc.width;
+        native.Height = desc.height;
+        native.Depth = desc.depth;
+        native.MipLevels = desc.mipLevels;
+        native.Format = format;
+        native.Usage = D3D11_USAGE_DEFAULT;
+        native.BindFlags = bindFlags;
+        hr = context->device->CreateTexture3D(&native, nullptr, &texture3D);
+        resource = texture3D;
+    }
+    if (FAILED(hr) || !resource) {
+        error = "D3D11 texture creation failed (HRESULT=" +
+            std::to_string(static_cast<unsigned long>(hr)) + ").";
+        return;
+    }
+    valid = true;
+}
+
+std::unique_ptr<RenderTextureView> D3D11Texture::createTextureView(
+    const RenderTextureViewDesc &viewDesc) const {
+    auto view = std::make_unique<D3D11TextureView>(this, viewDesc);
+    if (!view->valid) return nullptr;
+    return view;
+}
+
+void D3D11Texture::setName(const std::string &name) {
+    if (!resource) return;
+    std::wstring wide(name.begin(), name.end());
+    resource->SetPrivateData(WKPDID_D3DDebugObjectName,
+        static_cast<UINT>(wide.size()), wide.data());
+}
+
+D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
+                                   const RenderTextureViewDesc &viewDesc)
+    : texture(textureResource), desc(viewDesc) {
+    if (!texture || !texture->valid || !texture->context) {
+        error = "Invalid texture supplied to D3D11 texture view.";
+        return;
+    }
+    const RenderTextureDesc &td = texture->desc;
+    const DXGI_FORMAT format = D3D11ToDXGIFormat(
+        desc.format == RenderFormat::UNKNOWN ? td.format : desc.format);
+    if (format == DXGI_FORMAT_UNKNOWN) {
+        error = "Texture-view format has no DXGI mapping.";
+        return;
+    }
+    const UINT mostDetailedMip = desc.mipSlice;
+    const UINT mipLevels = desc.mipLevels == UINT32_MAX
+        ? td.mipLevels - std::min(td.mipLevels, mostDetailedMip)
+        : desc.mipLevels;
+    if (mostDetailedMip >= td.mipLevels || !mipLevels ||
+        mostDetailedMip + mipLevels > td.mipLevels) {
+        error = "Texture-view mip range is out of bounds.";
+        return;
+    }
+
+    HRESULT hr = S_OK;
+    if (td.flags & RenderTextureFlag::DEPTH_TARGET) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC native = {};
+        native.Format = depthViewFormat(td.format);
+        if (native.Format == DXGI_FORMAT_UNKNOWN) {
+            error = "Unsupported depth-stencil view format.";
+            return;
+        }
+        if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
+            if (td.multisampling.sampleCount > 1) {
+                native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+            } else {
+                native.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                native.Texture2D.MipSlice = mostDetailedMip;
+            }
+        } else {
+            error = "D3D11 depth views currently support 2D textures only.";
+            return;
+        }
+        hr = texture->context->device->CreateDepthStencilView(
+            texture->resource.Get(), &native, &dsv);
+    } else if (td.flags & RenderTextureFlag::RENDER_TARGET) {
+        D3D11_RENDER_TARGET_VIEW_DESC native = {};
+        native.Format = format;
+        if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
+            if (td.multisampling.sampleCount > 1) {
+                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+            } else {
+                native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+                native.Texture2D.MipSlice = mostDetailedMip;
+            }
+        } else if (td.dimension == RenderTextureDimension::TEXTURE_1D) {
+            native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE1D;
+            native.Texture1D.MipSlice = mostDetailedMip;
+        } else {
+            native.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE3D;
+            native.Texture3D.MipSlice = mostDetailedMip;
+            native.Texture3D.FirstWSlice = 0;
+            native.Texture3D.WSize = td.depth;
+        }
+        hr = texture->context->device->CreateRenderTargetView(
+            texture->resource.Get(), &native, &rtv);
+    } else {
+        D3D11_SHADER_RESOURCE_VIEW_DESC native = {};
+        native.Format = format;
+        if (td.dimension == RenderTextureDimension::TEXTURE_1D) {
+            native.ViewDimension = td.arraySize > 1
+                ? D3D11_SRV_DIMENSION_TEXTURE1DARRAY : D3D11_SRV_DIMENSION_TEXTURE1D;
+            if (td.arraySize > 1) {
+                native.Texture1DArray.MostDetailedMip = mostDetailedMip;
+                native.Texture1DArray.MipLevels = mipLevels;
+                native.Texture1DArray.ArraySize = td.arraySize;
+            } else {
+                native.Texture1D.MostDetailedMip = mostDetailedMip;
+                native.Texture1D.MipLevels = mipLevels;
+            }
+        } else if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
+            if (td.multisampling.sampleCount > 1) {
+                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
+            } else if (td.flags & RenderTextureFlag::CUBE) {
+                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+                native.TextureCube.MostDetailedMip = mostDetailedMip;
+                native.TextureCube.MipLevels = mipLevels;
+            } else if (td.arraySize > 1) {
+                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+                native.Texture2DArray.MostDetailedMip = mostDetailedMip;
+                native.Texture2DArray.MipLevels = mipLevels;
+                native.Texture2DArray.ArraySize = td.arraySize;
+            } else {
+                native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                native.Texture2D.MostDetailedMip = mostDetailedMip;
+                native.Texture2D.MipLevels = mipLevels;
+            }
+        } else {
+            native.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+            native.Texture3D.MostDetailedMip = mostDetailedMip;
+            native.Texture3D.MipLevels = mipLevels;
+        }
+        hr = texture->context->device->CreateShaderResourceView(
+            texture->resource.Get(), &native, &srv);
+    }
+    if (FAILED(hr)) {
+        error = "D3D11 texture-view creation failed (HRESULT=" +
+            std::to_string(static_cast<unsigned long>(hr)) + ").";
+        return;
+    }
+    valid = true;
+}
+
+D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
+                                   const RenderFramebufferDesc &framebufferDesc)
+    : context(ctx), depthReadOnly(framebufferDesc.depthAttachmentReadOnly) {
+    if (!context || !context->isValid() ||
+        framebufferDesc.colorAttachmentsCount > D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT ||
+        (framebufferDesc.colorAttachmentsCount && !framebufferDesc.colorAttachments)) {
+        error = "Invalid D3D11 framebuffer arguments.";
+        return;
+    }
+
+    auto validateSize = [&](const D3D11Texture *texture) {
+        if (!texture || !texture->valid || texture->desc.dimension != RenderTextureDimension::TEXTURE_2D)
+            return false;
+        if (width == 0 && height == 0) {
+            width = texture->desc.width;
+            height = texture->desc.height;
+        }
+        return width == texture->desc.width && height == texture->desc.height;
+    };
+
+    for (uint32_t i = 0; i < framebufferDesc.colorAttachmentsCount; ++i) {
+        auto *texture = dynamic_cast<const D3D11Texture *>(framebufferDesc.colorAttachments[i]);
+        if (!validateSize(texture) || !(texture->desc.flags & RenderTextureFlag::RENDER_TARGET)) {
+            error = "Framebuffer color attachment is invalid, mismatched, or lacks RENDER_TARGET usage.";
+            return;
+        }
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+        if (framebufferDesc.colorAttachmentViews && framebufferDesc.colorAttachmentViews[i]) {
+            auto *view = dynamic_cast<const D3D11TextureView *>(framebufferDesc.colorAttachmentViews[i]);
+            if (!view || !view->valid || !view->rtv) {
+                error = "Framebuffer color attachment view is not a valid D3D11 RTV.";
+                return;
+            }
+            target = view->rtv;
+        } else {
+            const HRESULT hr = context->device->CreateRenderTargetView(texture->resource.Get(), nullptr, &target);
+            if (FAILED(hr)) {
+                error = "CreateRenderTargetView failed for framebuffer color attachment.";
+                return;
+            }
+        }
+        colorViews.emplace_back(std::move(target));
+    }
+
+    if (framebufferDesc.depthAttachment) {
+        auto *texture = dynamic_cast<const D3D11Texture *>(framebufferDesc.depthAttachment);
+        if (!validateSize(texture) || !(texture->desc.flags & RenderTextureFlag::DEPTH_TARGET)) {
+            error = "Framebuffer depth attachment is invalid, mismatched, or lacks DEPTH_TARGET usage.";
+            return;
+        }
+        if (framebufferDesc.depthAttachmentView) {
+            auto *view = dynamic_cast<const D3D11TextureView *>(framebufferDesc.depthAttachmentView);
+            if (!view || !view->valid || !view->dsv) {
+                error = "Framebuffer depth attachment view is not a valid D3D11 DSV.";
+                return;
+            }
+            depthView = view->dsv;
+        } else {
+            const HRESULT hr = context->device->CreateDepthStencilView(texture->resource.Get(), nullptr, &depthView);
+            if (FAILED(hr)) {
+                error = "CreateDepthStencilView failed for framebuffer depth attachment.";
+                return;
+            }
+        }
+    }
+
+    if (colorViews.empty() && !depthView) {
+        error = "D3D11 framebuffer requires at least one attachment.";
+        return;
+    }
+    valid = true;
+}
+
+D3D11Shader::D3D11Shader(const void *data, uint64_t size,
+                         const char *entryPoint, RenderShaderFormat shaderFormat)
+    : entryPointName(entryPoint ? entryPoint : "") {
+    if (!data || !size || size > std::numeric_limits<size_t>::max() ||
+        shaderFormat != RenderShaderFormat::DXBC) {
+        error = "D3D11 shader requires non-empty DXBC bytecode.";
+        return;
+    }
+    const auto *bytes = static_cast<const uint8_t *>(data);
+    bytecode.assign(bytes, bytes + static_cast<size_t>(size));
+    valid = true;
+}
+
+void D3D11Shader::setName(const std::string &) {
+    // D3D11 shader objects are created from this bytecode by the pipeline,
+    // which owns the native stage objects and their debug names.
+}
+
+} // namespace plume
