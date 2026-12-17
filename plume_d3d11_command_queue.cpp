@@ -611,7 +611,7 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         boundGraphicsDescriptorSets[1]->boundless &&
         boundGraphicsDescriptorSets[2]->boundless &&
         boundGraphicsDescriptorSets[3]->boundless &&
-        buffer->desc.heapType == RenderHeapType::UPLOAD &&
+        buffer->desc.heapType == RenderHeapType::UPLOAD && !buffer->uploadMapped &&
         reference.offset <= buffer->uploadData.size() &&
         sizeof(SharedConstantsLayout) <= buffer->uploadData.size() - reference.offset) {
         SharedConstantsLayout constants = {};
