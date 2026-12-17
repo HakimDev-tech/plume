@@ -646,7 +646,9 @@ D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
     valid = true;
 }
 
-D3D11Sampler::D3D11Sampler(D3D11DeviceContext *context, const RenderSamplerDesc &src) {
+D3D11Sampler::D3D11Sampler(D3D11DeviceContext *deviceContext, const RenderSamplerDesc &src)
+    : context(deviceContext) {
+    auto *context = deviceContext;
     if (!context || !context->isValid()) {
         error = "Invalid D3D11 device for sampler creation.";
         return;
@@ -723,7 +725,9 @@ D3D11Sampler::D3D11Sampler(D3D11DeviceContext *context, const RenderSamplerDesc 
     valid = true;
 }
 
-D3D11DescriptorSet::D3D11DescriptorSet(const RenderDescriptorSetDesc &desc) {
+D3D11DescriptorSet::D3D11DescriptorSet(D3D11DeviceContext *deviceContext, const RenderDescriptorSetDesc &desc)
+    : context(deviceContext) {
+    if (!context || !context->isValid()) { error = "Invalid D3D11 device for descriptor set."; return; }
     if (desc.lastRangeIsBoundless ||
         (desc.descriptorRangesCount && !desc.descriptorRanges)) {
         error = "D3D11 descriptor sets require finite ranges and a valid range array.";
@@ -779,8 +783,8 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
         return;
     }
     auto *native = dynamic_cast<const D3D11Buffer *>(buffer);
-    if (!native || !native->valid) {
-        error = "Descriptor buffer belongs to another backend or is invalid.";
+    if (!native || !native->valid || native->context != context) {
+        error = "Descriptor buffer belongs to another device/backend or is invalid.";
         return;
     }
     Entry &entry = entries[index];
@@ -831,8 +835,8 @@ void D3D11DescriptorSet::setTexture(uint32_t index, const RenderTexture *texture
         return;
     }
     auto *native = dynamic_cast<const D3D11Texture *>(texture);
-    if (!native || !native->valid) {
-        error = "Descriptor texture belongs to another backend or is invalid.";
+    if (!native || !native->valid || native->context != context) {
+        error = "Descriptor texture belongs to another device/backend or is invalid.";
         return;
     }
     if (textureView) {
@@ -867,8 +871,8 @@ void D3D11DescriptorSet::setSampler(uint32_t index, const RenderSampler *sampler
         return;
     }
     auto *native = dynamic_cast<const D3D11Sampler *>(sampler);
-    if (!native || !native->valid) {
-        error = "Descriptor sampler belongs to another backend or is invalid.";
+    if (!native || !native->valid || native->context != context) {
+        error = "Descriptor sampler belongs to another device/backend or is invalid.";
         return;
     }
     entries[index].sampler = native->state;
