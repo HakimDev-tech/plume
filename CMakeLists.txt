@@ -22,6 +22,7 @@ cmake_dependent_option(PLUME_SDL3_VULKAN_ENABLED "Enable SDL3 Vulkan integration
 cmake_dependent_option(PLUME_D3D12_AGILITY_SDK_ENABLED "Enable D3D12 Agility SDK" OFF WIN32 OFF)
 cmake_dependent_option(PLUME_APPLE_RETINA_ENABLED "Enable Apple Retina display support" ON APPLE ON)
 option(PLUME_BUILD_EXAMPLES "Build example applications" OFF)
+option(PLUME_BUILD_D3D11_SMOKE_TEST "Build standalone D3D11 swapchain smoke test" OFF)
 
 # Windows-specific definitions
 if(WIN32)
@@ -137,6 +138,12 @@ if(APPLE)
     target_include_directories(plume PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/metal-cpp
     )
+endif()
+
+# Optional standalone D3D11 RHI smoke test.
+if(WIN32 AND PLUME_BUILD_D3D11_SMOKE_TEST)
+    add_executable(plume_d3d11_swapchain_smoke tests/d3d11_swapchain_smoke.cpp)
+    target_link_libraries(plume_d3d11_swapchain_smoke PRIVATE plume)
 endif()
 
 # Add examples if requested
