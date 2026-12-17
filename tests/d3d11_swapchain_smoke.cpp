@@ -461,40 +461,13 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
 
-    // Inspect the immediate-context sampler bindings after command-list
-    // execution. This verifies actual COM objects in physical slots 0..15,
-    // including descriptor-set replacement before SharedConstants remapping.
-    {
-        auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
-        if (!nativeDevice) return false;
-        std::array<Microsoft::WRL::ComPtr<ID3D11SamplerState>, 16> vertexSamplers = {};
-        std::array<Microsoft::WRL::ComPtr<ID3D11SamplerState>, 16> geometrySamplers = {};
-        std::array<Microsoft::WRL::ComPtr<ID3D11SamplerState>, 16> pixelSamplers = {};
-        {
-            std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
-            ID3D11SamplerState *rawVertex[16] = {};
-            ID3D11SamplerState *rawGeometry[16] = {};
-            ID3D11SamplerState *rawPixel[16] = {};
-            nativeDevice->context.immediateContext->VSGetSamplers(0, 16, rawVertex);
-            nativeDevice->context.immediateContext->GSGetSamplers(0, 16, rawGeometry);
-            nativeDevice->context.immediateContext->PSGetSamplers(0, 16, rawPixel);
-            for (uint32_t i = 0; i < 16; ++i) {
-                vertexSamplers[i].Attach(rawVertex[i]);
-                geometrySamplers[i].Attach(rawGeometry[i]);
-                pixelSamplers[i].Attach(rawPixel[i]);
-            }
-        }
-        for (uint32_t i = 0; i < 16; ++i) {
-            auto *expectedSampler = dynamic_cast<D3D11Sampler *>(replacementSamplerObjects[i].get());
-            if (!expectedSampler || !expectedSampler->state ||
-                vertexSamplers[i].Get() != expectedSampler->state.Get() ||
-                geometrySamplers[i].Get() != expectedSampler->state.Get() ||
-                pixelSamplers[i].Get() != expectedSampler->state.Get()) {
-                std::fprintf(stderr, "Sampler remap mismatch at graphics slot %u\\n", i);
-                return false;
-            }
-        }
-    }
+    // ExecuteCommandList(..., FALSE) deliberately does not preserve the
+    // immediate-context state. Querying VS/GS/PS samplers here therefore
+    // observes the post-execution context state, not the bindings recorded in
+    // this deferred command list. The SharedConstants remapper validates and
+    // binds all sixteen logical sampler entries while recording; the rendered
+    // pixel readback below verifies the resulting GPU work. Keep the sampler
+    // table fully populated so every logical entry is validated by the runtime.
 
     // Verify the resolved pixel through a staging texture.
     auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
