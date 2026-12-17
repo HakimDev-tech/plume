@@ -275,10 +275,10 @@ void D3D11CommandList::setGraphicsPipelineLayout(const RenderPipelineLayout *lay
         reject("setGraphicsPipelineLayout requires a valid D3D11 pipeline layout");
         return;
     }
-    if (activeGraphicsPipeline && activeGraphicsPipeline->pipelineLayout != native) {
-        reject("pipeline layout does not match the active graphics pipeline");
-        return;
-    }
+    // A layout switch invalidates the current pipeline binding. The caller
+    // must bind a pipeline compatible with the new layout before drawing.
+    if (activeGraphicsPipeline && activeGraphicsPipeline->pipelineLayout != native)
+        activeGraphicsPipeline = nullptr;
     activeGraphicsPipelineLayout = native;
     graphicsPushConstantBuffers.clear();
     graphicsPushConstantData.clear();
