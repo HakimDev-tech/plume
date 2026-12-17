@@ -4,6 +4,7 @@
 
 #include "plume_d3d11_command_queue.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <windows.h>
@@ -258,6 +259,27 @@ void D3D11CommandQueue::executeCommandLists(
         }
     }
 
+    // Preflight signal objects before submitting work. An event query cannot
+    // be re-ended while its previous submission is still pending.
+    auto canSignal = [&](D3D11EventSync *sync) {
+        if (!sync->submitted || sync->completed) return true;
+        bool complete = false;
+        return sync->poll(deviceContext->immediateContext.Get(), &complete) && complete;
+    };
+    for (size_t i = 0; i < signals.size(); ++i) {
+        if (!canSignal(signals[i]) ||
+            std::find(signals.begin(), signals.begin() + static_cast<ptrdiff_t>(i), signals[i]) !=
+                signals.begin() + static_cast<ptrdiff_t>(i)) {
+            reportError("executeCommandLists rejected: signal semaphore is still pending or duplicated.");
+            return;
+        }
+    }
+    if (fence && (!canSignal(fence) ||
+        std::find(signals.begin(), signals.end(), fence) != signals.end())) {
+        reportError("executeCommandLists rejected: signal fence is still pending or aliases a signal semaphore.");
+        return;
+    }
+
     // D3D11 has no GPU-side queue semaphore wait. Waiting is deliberately
     // performed on the CPU before submitting this serialized queue batch.
     for (D3D11EventSync *sync : waits) {
@@ -270,6 +292,13 @@ void D3D11CommandQueue::executeCommandLists(
     for (D3D11CommandList *list : nativeLists) {
         deviceContext->immediateContext->ExecuteCommandList(
             list->getNativeCommandList(), FALSE);
+    }
+
+    const HRESULT deviceStatus = deviceContext->device->GetDeviceRemovedReason();
+    if (FAILED(deviceStatus)) {
+        reportError("executeCommandLists: D3D11 device was removed (HRESULT=" +
+                    std::to_string(static_cast<unsigned long>(deviceStatus)) + ").");
+        return;
     }
 
     // Event queries are ended after the submitted command lists, so completion
