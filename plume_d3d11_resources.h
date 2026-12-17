@@ -75,6 +75,7 @@ struct D3D11Framebuffer final : RenderFramebuffer {
 };
 
 struct D3D11Sampler final : RenderSampler {
+    D3D11DeviceContext *context = nullptr;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> state;
     bool valid = false;
     std::string error;
@@ -82,6 +83,7 @@ struct D3D11Sampler final : RenderSampler {
 };
 
 struct D3D11DescriptorSet final : RenderDescriptorSet {
+    D3D11DeviceContext *context = nullptr;
     struct Entry {
         RenderDescriptorRangeType type = RenderDescriptorRangeType::UNKNOWN;
         UINT slot = 0;
@@ -98,7 +100,7 @@ struct D3D11DescriptorSet final : RenderDescriptorSet {
     bool valid = false;
     std::string error;
 
-    explicit D3D11DescriptorSet(const RenderDescriptorSetDesc &desc);
+    D3D11DescriptorSet(D3D11DeviceContext *context, const RenderDescriptorSetDesc &desc);
     void setBuffer(uint32_t descriptorIndex, const RenderBuffer *buffer, uint64_t bufferSize = 0,
                    const RenderBufferStructuredView *structuredView = nullptr,
                    const RenderBufferFormattedView *formattedView = nullptr) override;
