@@ -28,6 +28,7 @@ struct D3D11Buffer final : RenderBuffer {
     D3D11Buffer(D3D11DeviceContext *context, const RenderBufferDesc &desc,
                 const void *initialData = nullptr);
     void *map(uint32_t subresource = 0, const RenderRange *readRange = nullptr) override;
+    bool flushUploadData() noexcept;
     void unmap(uint32_t subresource = 0, const RenderRange *writtenRange = nullptr) override;
     std::unique_ptr<RenderBufferFormattedView> createBufferFormattedView(RenderFormat format) override;
     void setName(const std::string &name) override;
