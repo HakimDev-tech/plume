@@ -232,6 +232,19 @@ void *D3D11Buffer::map(uint32_t subresource, const RenderRange *) {
     return mapped.pData;
 }
 
+bool D3D11Buffer::flushUploadData() noexcept {
+    if (!valid || !context || !context->immediateContext ||
+        desc.heapType != RenderHeapType::UPLOAD ||
+        uploadData.size() != desc.size) return false;
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->immediateContext->Map(resource.Get(), 0,
+            D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+    std::memcpy(mapped.pData, uploadData.data(), uploadData.size());
+    context->immediateContext->Unmap(resource.Get(), 0);
+    return true;
+}
+
 void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
     if (!valid || !context || !context->immediateContext ||
         desc.heapType == RenderHeapType::DEFAULT) return;
@@ -241,17 +254,10 @@ void D3D11Buffer::unmap(uint32_t subresource, const RenderRange *) {
         readbackMapLock.unlock();
         return;
     }
-    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     if (desc.heapType == RenderHeapType::UPLOAD) {
         if (!uploadMapped) return;
-        D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (SUCCEEDED(context->immediateContext->Map(resource.Get(), subresource,
-                D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            std::memcpy(mapped.pData, uploadData.data(), uploadData.size());
-            context->immediateContext->Unmap(resource.Get(), subresource);
-        }
+        flushUploadData();
         uploadMapped = false;
-        return;
     }
 }
 
