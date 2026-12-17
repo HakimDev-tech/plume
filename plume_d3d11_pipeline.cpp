@@ -1,0 +1,263 @@
+// plume
+// Copyright (c) 2024 renderbag and contributors. All rights reserved.
+// Licensed under the MIT license. See LICENSE file for details.
+
+#include "plume_d3d11_pipeline.h"
+
+#include <algorithm>
+
+namespace plume {
+namespace {
+
+D3D11_COMPARISON_FUNC comparison(RenderComparisonFunction value) {
+    switch (value) {
+    case RenderComparisonFunction::NEVER: return D3D11_COMPARISON_NEVER;
+    case RenderComparisonFunction::LESS: return D3D11_COMPARISON_LESS;
+    case RenderComparisonFunction::EQUAL: return D3D11_COMPARISON_EQUAL;
+    case RenderComparisonFunction::LESS_EQUAL: return D3D11_COMPARISON_LESS_EQUAL;
+    case RenderComparisonFunction::GREATER: return D3D11_COMPARISON_GREATER;
+    case RenderComparisonFunction::NOT_EQUAL: return D3D11_COMPARISON_NOT_EQUAL;
+    case RenderComparisonFunction::GREATER_EQUAL: return D3D11_COMPARISON_GREATER_EQUAL;
+    case RenderComparisonFunction::ALWAYS: return D3D11_COMPARISON_ALWAYS;
+    default: return D3D11_COMPARISON_NEVER;
+    }
+}
+
+D3D11_STENCIL_OP stencilOp(RenderStencilOp value) {
+    switch (value) {
+    case RenderStencilOp::KEEP: return D3D11_STENCIL_OP_KEEP;
+    case RenderStencilOp::ZERO: return D3D11_STENCIL_OP_ZERO;
+    case RenderStencilOp::REPLACE: return D3D11_STENCIL_OP_REPLACE;
+    case RenderStencilOp::INCREMENT_AND_CLAMP: return D3D11_STENCIL_OP_INCR;
+    case RenderStencilOp::DECREMENT_AND_CLAMP: return D3D11_STENCIL_OP_DECR;
+    case RenderStencilOp::INVERT: return D3D11_STENCIL_OP_INVERT;
+    case RenderStencilOp::INCREMENT_AND_WRAP: return D3D11_STENCIL_OP_INCR_SAT;
+    case RenderStencilOp::DECREMENT_AND_WRAP: return D3D11_STENCIL_OP_DECR_SAT;
+    default: return D3D11_STENCIL_OP_KEEP;
+    }
+}
+
+D3D11_BLEND blend(RenderBlend value) {
+    switch (value) {
+    case RenderBlend::ZERO: return D3D11_BLEND_ZERO;
+    case RenderBlend::ONE: return D3D11_BLEND_ONE;
+    case RenderBlend::SRC_COLOR: return D3D11_BLEND_SRC_COLOR;
+    case RenderBlend::INV_SRC_COLOR: return D3D11_BLEND_INV_SRC_COLOR;
+    case RenderBlend::SRC_ALPHA: return D3D11_BLEND_SRC_ALPHA;
+    case RenderBlend::INV_SRC_ALPHA: return D3D11_BLEND_INV_SRC_ALPHA;
+    case RenderBlend::DEST_ALPHA: return D3D11_BLEND_DEST_ALPHA;
+    case RenderBlend::INV_DEST_ALPHA: return D3D11_BLEND_INV_DEST_ALPHA;
+    case RenderBlend::DEST_COLOR: return D3D11_BLEND_DEST_COLOR;
+    case RenderBlend::INV_DEST_COLOR: return D3D11_BLEND_INV_DEST_COLOR;
+    case RenderBlend::SRC_ALPHA_SAT: return D3D11_BLEND_SRC_ALPHA_SAT;
+    case RenderBlend::BLEND_FACTOR: return D3D11_BLEND_BLEND_FACTOR;
+    case RenderBlend::INV_BLEND_FACTOR: return D3D11_BLEND_INV_BLEND_FACTOR;
+    case RenderBlend::SRC1_COLOR: return D3D11_BLEND_SRC1_COLOR;
+    case RenderBlend::INV_SRC1_COLOR: return D3D11_BLEND_INV_SRC1_COLOR;
+    case RenderBlend::SRC1_ALPHA: return D3D11_BLEND_SRC1_ALPHA;
+    case RenderBlend::INV_SRC1_ALPHA: return D3D11_BLEND_INV_SRC1_ALPHA;
+    default: return D3D11_BLEND_ONE;
+    }
+}
+
+D3D11_BLEND_OP blendOp(RenderBlendOperation value) {
+    switch (value) {
+    case RenderBlendOperation::ADD: return D3D11_BLEND_OP_ADD;
+    case RenderBlendOperation::SUBTRACT: return D3D11_BLEND_OP_SUBTRACT;
+    case RenderBlendOperation::REV_SUBTRACT: return D3D11_BLEND_OP_REV_SUBTRACT;
+    case RenderBlendOperation::MIN: return D3D11_BLEND_OP_MIN;
+    case RenderBlendOperation::MAX: return D3D11_BLEND_OP_MAX;
+    default: return D3D11_BLEND_OP_ADD;
+    }
+}
+
+D3D11_PRIMITIVE_TOPOLOGY topology(RenderPrimitiveTopology value) {
+    switch (value) {
+    case RenderPrimitiveTopology::POINT_LIST: return D3D11_PRIMITIVE_TOPOLOGY_POINTLIST;
+    case RenderPrimitiveTopology::LINE_LIST: return D3D11_PRIMITIVE_TOPOLOGY_LINELIST;
+    case RenderPrimitiveTopology::LINE_STRIP: return D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP;
+    case RenderPrimitiveTopology::TRIANGLE_LIST: return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    case RenderPrimitiveTopology::TRIANGLE_STRIP: return D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+    default: return D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    }
+}
+
+void setStencilFace(D3D11_DEPTH_STENCILOP_DESC &dst, const RenderStencilFaceDesc &src) {
+    dst.StencilFailOp = stencilOp(src.failOp);
+    dst.StencilDepthFailOp = stencilOp(src.depthFailOp);
+    dst.StencilPassOp = stencilOp(src.passOp);
+    dst.StencilFunc = comparison(src.compareFunction);
+}
+
+} // namespace
+
+D3D11PipelineLayout::D3D11PipelineLayout(const RenderPipelineLayoutDesc &desc) {
+    if ((desc.pushConstantRangesCount && !desc.pushConstantRanges) ||
+        (desc.rootDescriptorDescsCount && !desc.rootDescriptorDescs)) {
+        error = "Pipeline layout contains a non-zero count with a null array.";
+        return;
+    }
+    for (uint32_t i = 0; i < desc.pushConstantRangesCount; ++i) {
+        const auto &range = desc.pushConstantRanges[i];
+        if (!range.size || (range.offset & 3) || (range.size & 3) ||
+            (range.stageFlags & ~(RenderShaderStageFlag::VERTEX |
+                                  RenderShaderStageFlag::GEOMETRY |
+                                  RenderShaderStageFlag::PIXEL))) {
+            error = "D3D11 push-constant ranges require 4-byte alignment and graphics-only shader stages.";
+            return;
+        }
+        pushConstantRanges.push_back(range);
+    }
+    for (uint32_t i = 0; i < desc.rootDescriptorDescsCount; ++i) {
+        const auto &root = desc.rootDescriptorDescs[i];
+        if (root.type != RenderRootDescriptorType::CONSTANT_BUFFER ||
+            root.registerSpace != 0) {
+            error = "D3D11 supports only register-space-zero CBV root descriptors in this implementation.";
+            return;
+        }
+        rootDescriptors.push_back(root);
+    }
+    if (desc.descriptorSetDescsCount != 0) {
+        error = "D3D11 descriptor-set layouts are not implemented yet; use root CBV/push-constant bindings only.";
+        return;
+    }
+    valid = true;
+}
+
+D3D11GraphicsPipeline::D3D11GraphicsPipeline(
+    D3D11DeviceContext *ctx, const RenderGraphicsPipelineDesc &desc)
+    : context(ctx), stencilReference(desc.stencilReference),
+      topology(::plume::topology(desc.primitiveTopology)) {
+    if (!context || !context->isValid() || !desc.vertexShader ||
+        desc.renderTargetCount > RenderGraphicsPipelineDesc::MaxRenderTargets ||
+        (desc.inputSlotsCount && !desc.inputSlots) ||
+        (desc.inputElementsCount && !desc.inputElements)) {
+        error = "Invalid D3D11 graphics pipeline arguments.";
+        return;
+    }
+    if (desc.logicOpEnabled || desc.dynamicDepthBiasEnabled ||
+        desc.multisampling.sampleLocationsEnabled ||
+        desc.primitiveTopology == RenderPrimitiveTopology::TRIANGLE_FAN ||
+        topology == D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) {
+        error = "Graphics pipeline requests a feature not supported by this D3D11 implementation.";
+        return;
+    }
+
+    auto *vs = dynamic_cast<const D3D11Shader *>(desc.vertexShader);
+    auto *gs = dynamic_cast<const D3D11Shader *>(desc.geometryShader);
+    auto *ps = dynamic_cast<const D3D11Shader *>(desc.pixelShader);
+    if (!vs || !vs->valid || (desc.geometryShader && (!gs || !gs->valid)) ||
+        (desc.pixelShader && (!ps || !ps->valid))) {
+        error = "Graphics pipeline shader stages must contain valid DXBC bytecode.";
+        return;
+    }
+
+    HRESULT hr = context->device->CreateVertexShader(
+        vs->bytecode.data(), vs->bytecode.size(), nullptr, &vertexShader);
+    if (FAILED(hr)) { error = "CreateVertexShader failed."; return; }
+    if (gs) {
+        hr = context->device->CreateGeometryShader(
+            gs->bytecode.data(), gs->bytecode.size(), nullptr, &geometryShader);
+        if (FAILED(hr)) { error = "CreateGeometryShader failed."; return; }
+    }
+    if (ps) {
+        hr = context->device->CreatePixelShader(
+            ps->bytecode.data(), ps->bytecode.size(), nullptr, &pixelShader);
+        if (FAILED(hr)) { error = "CreatePixelShader failed."; return; }
+    }
+
+    if (desc.inputElementsCount) {
+        std::vector<D3D11_INPUT_ELEMENT_DESC> elements;
+        elements.reserve(desc.inputElementsCount);
+        for (uint32_t i = 0; i < desc.inputElementsCount; ++i) {
+            const auto &src = desc.inputElements[i];
+            const DXGI_FORMAT format = D3D11ToDXGIFormat(src.format);
+            if (!src.semanticName || format == DXGI_FORMAT_UNKNOWN) {
+                error = "Input layout contains a null semantic or unsupported format.";
+                return;
+            }
+            elements.push_back({src.semanticName, src.semanticIndex, format,
+                src.slotIndex, src.alignedByteOffset, D3D11_INPUT_PER_VERTEX_DATA, 0});
+            for (uint32_t j = 0; j < desc.inputSlotsCount; ++j) {
+                if (desc.inputSlots[j].index == src.slotIndex &&
+                    desc.inputSlots[j].classification == RenderInputSlotClassification::PER_INSTANCE_DATA) {
+                    elements.back().InputSlotClass = D3D11_INPUT_PER_INSTANCE_DATA;
+                    elements.back().InstanceDataStepRate = 1;
+                    break;
+                }
+            }
+        }
+        hr = context->device->CreateInputLayout(elements.data(),
+            static_cast<UINT>(elements.size()), vs->bytecode.data(),
+            vs->bytecode.size(), &inputLayout);
+        if (FAILED(hr)) { error = "CreateInputLayout failed; DXBC input signature does not match."; return; }
+    }
+    inputSlots.assign(desc.inputSlots, desc.inputSlots + desc.inputSlotsCount);
+
+    D3D11_RASTERIZER_DESC raster = {};
+    raster.FillMode = D3D11_FILL_SOLID;
+    raster.CullMode = desc.cullMode == RenderCullMode::FRONT ? D3D11_CULL_FRONT :
+        desc.cullMode == RenderCullMode::BACK ? D3D11_CULL_BACK : D3D11_CULL_NONE;
+    raster.FrontCounterClockwise = desc.frontFace == RenderFrontFace::COUNTER_CLOCKWISE;
+    raster.DepthBias = desc.depthBias;
+    raster.DepthBiasClamp = desc.depthBiasClamp;
+    raster.SlopeScaledDepthBias = desc.slopeScaledDepthBias;
+    raster.DepthClipEnable = desc.depthClipEnabled;
+    raster.MultisampleEnable = desc.multisampling.sampleCount > 1;
+    raster.AntialiasedLineEnable = FALSE;
+    hr = context->device->CreateRasterizerState(&raster, &rasterizerState);
+    if (FAILED(hr)) { error = "CreateRasterizerState failed."; return; }
+
+    D3D11_BLEND_DESC blendDesc = {};
+    blendDesc.AlphaToCoverageEnable = desc.alphaToCoverageEnabled;
+    blendDesc.IndependentBlendEnable = TRUE;
+    for (UINT i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+        auto &target = blendDesc.RenderTarget[i];
+        const RenderBlendDesc &src = desc.renderTargetBlend[i];
+        target.BlendEnable = src.blendEnabled;
+        target.SrcBlend = blend(src.srcBlend);
+        target.DestBlend = blend(src.dstBlend);
+        target.BlendOp = blendOp(src.blendOp);
+        target.SrcBlendAlpha = blend(src.srcBlendAlpha);
+        target.DestBlendAlpha = blend(src.dstBlendAlpha);
+        target.BlendOpAlpha = blendOp(src.blendOpAlpha);
+        target.RenderTargetWriteMask = src.renderTargetWriteMask;
+    }
+    hr = context->device->CreateBlendState(&blendDesc, &blendState);
+    if (FAILED(hr)) { error = "CreateBlendState failed."; return; }
+
+    D3D11_DEPTH_STENCIL_DESC depth = {};
+    depth.DepthEnable = desc.depthEnabled;
+    depth.DepthWriteMask = desc.depthWriteEnabled ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+    depth.DepthFunc = comparison(desc.depthFunction);
+    depth.StencilEnable = desc.stencilEnabled;
+    depth.StencilReadMask = static_cast<UINT8>(desc.stencilReadMask);
+    depth.StencilWriteMask = static_cast<UINT8>(desc.stencilWriteMask);
+    setStencilFace(depth.FrontFace, desc.stencilFrontFace);
+    setStencilFace(depth.BackFace, desc.stencilBackFace);
+    hr = context->device->CreateDepthStencilState(&depth, &depthStencilState);
+    if (FAILED(hr)) { error = "CreateDepthStencilState failed."; return; }
+
+    valid = true;
+}
+
+void D3D11GraphicsPipeline::setName(const std::string &value) {
+    name = value;
+    auto set = [&](IUnknown *object) {
+        if (object) object->SetPrivateData(WKPDID_D3DDebugObjectName,
+            static_cast<UINT>(name.size()), name.data());
+    };
+    set(vertexShader.Get());
+    set(geometryShader.Get());
+    set(pixelShader.Get());
+    set(inputLayout.Get());
+    set(rasterizerState.Get());
+    set(blendState.Get());
+    set(depthStencilState.Get());
+}
+
+RenderPipelineProgram D3D11GraphicsPipeline::getProgram(const std::string &) const {
+    return RenderPipelineProgram(0);
+}
+
+} // namespace plume
