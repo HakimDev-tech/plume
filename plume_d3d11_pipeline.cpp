@@ -345,7 +345,7 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
 
 void D3D11GraphicsPipeline::setName(const std::string &value) {
     name = value;
-    auto set = [&](IUnknown *object) {
+    auto set = [&](ID3D11DeviceChild *object) {
         if (object) object->SetPrivateData(WKPDID_D3DDebugObjectName,
             static_cast<UINT>(name.size()), name.data());
     };
