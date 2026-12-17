@@ -458,6 +458,10 @@ void D3D11CommandList::clearDepthStencil(bool clearDepth, bool clearStencil,
         reject("rectangular depth/stencil clear is not supported by this D3D11 implementation");
         return;
     }
+    if (clearStencil && !RenderFormatIsStencil(activeFramebuffer->depthFormat)) {
+        reject("stencil clear requested for a depth format without stencil");
+        return;
+    }
     UINT flags = (clearDepth ? D3D11_CLEAR_DEPTH : 0) |
                  (clearStencil ? D3D11_CLEAR_STENCIL : 0);
     if (flags) deferredContext->ClearDepthStencilView(activeFramebuffer->depthView.Get(),
