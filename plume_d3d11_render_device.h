@@ -53,4 +53,16 @@ struct D3D11RenderDevice final : RenderDevice {
     bool endCapture() override;
 };
 
+struct D3D11RenderInterface final : RenderInterface {
+    RenderInterfaceCapabilities capabilities;
+    std::vector<std::string> deviceNames;
+    bool allowWarp = false;
+    bool valid = false;
+
+    explicit D3D11RenderInterface(bool allowWarp = false);
+    std::unique_ptr<RenderDevice> createDevice(const std::string &preferredDeviceName = "") override;
+    const std::vector<std::string> &getDeviceNames() const override;
+    const RenderInterfaceCapabilities &getCapabilities() const override;
+};
+
 } // namespace plume
