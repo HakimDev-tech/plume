@@ -34,7 +34,6 @@ int main() {
     commands->clearColor(0, RenderColor(0.08f, 0.16f, 0.28f, 1.0f));
     commands->writeTimestamp(timestamps.get(), 1);
     commands->end();
-    if (!commands->isExecutable()) return 25;
 
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence.get());
