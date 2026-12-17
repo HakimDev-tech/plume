@@ -31,6 +31,7 @@ struct D3D11GraphicsPipeline final : RenderPipeline {
     std::vector<RenderInputSlot> inputSlots;
     D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
     UINT stencilReference = 0;
+    bool usesMovieDescriptorLayout = false;
     bool valid = false;
     std::string error;
     std::string name;
