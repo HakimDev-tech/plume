@@ -5,6 +5,7 @@
 #include "plume_d3d11_command_queue.h"
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <d3dcompiler.h>
 
@@ -118,6 +119,45 @@ static bool runGraphicsPipelineSmoke(RenderDevice *device,
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
+
+    // Read the rendered target back through a native staging texture. This
+    // verifies pixel output, not merely successful command-list submission.
+    auto *nativeDevice = dynamic_cast<D3D11RenderDevice *>(device);
+    auto *nativeTarget = dynamic_cast<D3D11Texture *>(target.get());
+    if (!nativeDevice || !nativeTarget || !nativeTarget->texture2D) return false;
+    D3D11_TEXTURE2D_DESC stagingDesc = {};
+    nativeTarget->texture2D->GetDesc(&stagingDesc);
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    stagingDesc.MiscFlags = 0;
+    stagingDesc.SampleDesc.Count = 1;
+    stagingDesc.SampleDesc.Quality = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> stagingTexture;
+    {
+        std::lock_guard<std::mutex> lock(nativeDevice->context.immediateContextMutex);
+        if (FAILED(nativeDevice->context.device->CreateTexture2D(
+                &stagingDesc, nullptr, &stagingTexture))) return false;
+        nativeDevice->context.immediateContext->CopyResource(
+            stagingTexture.Get(), nativeTarget->texture2D.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(nativeDevice->context.immediateContext->Map(
+                stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        const auto *pixel = static_cast<const uint8_t *>(mapped.pData) +
+            (32u * mapped.RowPitch) + (32u * 4u);
+        const bool pixelMatches =
+            std::abs(static_cast<int>(pixel[0]) - 64) <= 2 &&
+            std::abs(static_cast<int>(pixel[1]) - 128) <= 2 &&
+            std::abs(static_cast<int>(pixel[2]) - 191) <= 2 &&
+            pixel[3] >= 253;
+        nativeDevice->context.immediateContext->Unmap(stagingTexture.Get(), 0);
+        if (!pixelMatches) {
+            std::fprintf(stderr,
+                "Graphics pipeline smoke: center pixel mismatch (got %u,%u,%u,%u)\\n",
+                pixel[0], pixel[1], pixel[2], pixel[3]);
+            return false;
+        }
+    }
     return true;
 }
 
