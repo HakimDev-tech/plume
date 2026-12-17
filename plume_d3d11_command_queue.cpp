@@ -6,6 +6,7 @@
 #include "plume_d3d11_swapchain.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <cstdio>
 #include <cstring>
