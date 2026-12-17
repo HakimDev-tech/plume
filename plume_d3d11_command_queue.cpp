@@ -225,8 +225,9 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
     }
     const auto &range = activeGraphicsPipelineLayout->pushConstantRanges[rangeIndex];
     if (!size) size = range.size - std::min(range.size, offset);
-    if (offset > range.size || size > range.size - offset) {
-        reject("push-constant update exceeds its declared range");
+    if (offset > range.size || size > range.size - offset ||
+        (offset & 3u) || (size & 3u)) {
+        reject("push-constant update exceeds its declared range or violates 4-byte alignment");
         return;
     }
     auto &shadow = graphicsPushConstantData[rangeIndex];
