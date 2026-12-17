@@ -177,9 +177,14 @@ std::unique_ptr<RenderFramebuffer> D3D11RenderDevice::createFramebuffer(
     return result;
 }
 
-std::unique_ptr<RenderQueryPool> D3D11RenderDevice::createQueryPool(uint32_t) {
-    diagnostic("Plume D3D11: timestamp query pools are not implemented.");
-    return nullptr;
+std::unique_ptr<RenderQueryPool> D3D11RenderDevice::createQueryPool(uint32_t queryCount) {
+    if (!valid || !queryCount) return nullptr;
+    auto result = std::make_unique<D3D11TimestampQueryPool>();
+    if (!result->create(&context, queryCount)) {
+        diagnostic("Plume D3D11: timestamp query-pool creation failed.");
+        return nullptr;
+    }
+    return result;
 }
 
 void D3D11RenderDevice::setBottomLevelASBuildInfo(
