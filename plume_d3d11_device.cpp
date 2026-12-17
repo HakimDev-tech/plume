@@ -17,8 +17,9 @@ std::string toUtf8(const wchar_t *text) {
     if (!text || !*text) return {};
     const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
     if (length <= 1) return {};
-    std::string result(static_cast<size_t>(length - 1), '\0');
+    std::string result(static_cast<size_t>(length), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text, -1, result.data(), length, nullptr, nullptr);
+    result.pop_back();
     return result;
 }
 
@@ -42,7 +43,12 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
                                 const std::string &preferredDeviceName,
                                 bool allowWarp,
                                 std::string *errorMessage) {
-    result = D3D11DeviceContext{};
+    result.immediateContext.Reset();
+    result.device.Reset();
+    result.adapter.Reset();
+    result.factory.Reset();
+    result.featureLevel = D3D_FEATURE_LEVEL_9_1;
+    result.adapterDescription = {};
     setError(errorMessage, {});
 
     HRESULT hr = CreateDXGIFactory1(IID_PPV_ARGS(&result.factory));
@@ -92,9 +98,18 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
         result.device.Reset();
         result.immediateContext.Reset();
         result.featureLevel = D3D_FEATURE_LEVEL_9_1;
-        return D3D11CreateDevice(adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
-            nullptr, 0, levels.data(), static_cast<UINT>(levels.size()),
-            D3D11_SDK_VERSION, &result.device, &result.featureLevel, &result.immediateContext);
+        const D3D_DRIVER_TYPE driverType = adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
+        HRESULT createResult = D3D11CreateDevice(adapter, driverType, nullptr, 0,
+            levels.data(), static_cast<UINT>(levels.size()), D3D11_SDK_VERSION,
+            &result.device, &result.featureLevel, &result.immediateContext);
+        if (createResult == E_INVALIDARG) {
+            result.device.Reset();
+            result.immediateContext.Reset();
+            createResult = D3D11CreateDevice(adapter, driverType, nullptr, 0,
+                levels.data() + 1, static_cast<UINT>(levels.size() - 1), D3D11_SDK_VERSION,
+                &result.device, &result.featureLevel, &result.immediateContext);
+        }
+        return createResult;
     };
 
     if (selected != adapters.end()) {
