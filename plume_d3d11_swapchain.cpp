@@ -54,7 +54,22 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     }
     factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
     syncInterval = 1;
-    return resize(desc.Width, desc.Height);
+    if (!resize(desc.Width, desc.Height)) {
+        releaseBackBuffers();
+        swapChain.Reset();
+        context = nullptr;
+        window = nullptr;
+        return false;
+    }
+    return true;
+}
+
+void D3D11NativeSwapChain::setVsyncEnabled(bool enabled) noexcept {
+    syncInterval = enabled ? 1U : 0U;
+}
+
+bool D3D11NativeSwapChain::isVsyncEnabled() const noexcept {
+    return syncInterval != 0;
 }
 
 bool D3D11NativeSwapChain::present() {
