@@ -156,7 +156,7 @@ bool D3D11NativeSwapChain::isValid() const noexcept {
 
 } // namespace plume
 
-
+namespace plume {
 namespace {
 
 DXGI_FORMAT swapChainFormat(RenderFormat format) {
