@@ -331,12 +331,13 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         }
         ID3D11ShaderResourceView *view =
             textureSet->entries[logicalDescriptor].shaderResource.Get();
-        deferredContext->VSSetShaderResources(0, 1, &view);
-        deferredContext->GSSetShaderResources(0, 1, &view);
-        deferredContext->PSSetShaderResources(0, 1, &view);
+        deferredContext->VSSetShaderResources(1, 1, &view);
+        deferredContext->GSSetShaderResources(1, 1, &view);
+        deferredContext->PSSetShaderResources(1, 1, &view);
         remappedPushConstants.assign(static_cast<const uint8_t *>(data),
                                      static_cast<const uint8_t *>(data) + size);
-        const uint32_t physicalIndex = logicalIndex & 0x80000000u;
+        // ImGui reserves descriptor index zero as the "no texture" sentinel.
+        const uint32_t physicalIndex = 1u | (logicalIndex & 0x80000000u);
         std::memcpy(remappedPushConstants.data() + localIndexOffset,
                     &physicalIndex, sizeof(physicalIndex));
         pushData = remappedPushConstants.data();
