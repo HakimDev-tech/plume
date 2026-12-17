@@ -649,6 +649,16 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     auto samplerPipeline = device->createGraphicsPipeline(samplerPipelineDesc);
     if (!samplerPipeline) return false;
 
+    // Every 2D logical index must reference the single-sample source in this
+    // pass; the preceding MSAA pass intentionally used a multisample SRV.
+    for (uint32_t i = 0; i < 16; ++i)
+        shared.texture2DIndices[i] = logicalTextureIndex;
+    memory = static_cast<uint8_t *>(upload->map());
+    if (!memory) return false;
+    std::memset(memory, 0, 65536);
+    std::memcpy(memory, &shared, sizeof(shared));
+    upload->unmap();
+
     auto samplerCommands = queue->createCommandList();
     if (!samplerCommands) return false;
     samplerCommands->begin();
