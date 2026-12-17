@@ -3,6 +3,7 @@
 // Licensed under the MIT license. See LICENSE file for details.
 
 #include "plume_d3d11_command_queue.h"
+#include "plume_d3d11_swapchain.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -551,9 +552,17 @@ std::unique_ptr<RenderCommandList> D3D11CommandQueue::createCommandList() {
 }
 
 std::unique_ptr<RenderSwapChain> D3D11CommandQueue::createSwapChain(
-    const RenderSwapChainDesc &) {
-    reportError("createSwapChain rejected: D3D11 RenderSwapChain integration is not implemented.");
-    return nullptr;
+    const RenderSwapChainDesc &desc) {
+    if (!valid || type != RenderCommandListType::DIRECT || !deviceContext) {
+        reportError("createSwapChain rejected: invalid or non-DIRECT D3D11 queue.");
+        return nullptr;
+    }
+    auto swapChain = std::make_unique<D3D11RenderSwapChain>(deviceContext, desc);
+    if (!swapChain->valid) {
+        reportError("D3D11 RenderSwapChain creation failed: " + swapChain->error);
+        return nullptr;
+    }
+    return swapChain;
 }
 
 void D3D11CommandQueue::executeCommandLists(
