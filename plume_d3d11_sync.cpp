@@ -150,7 +150,7 @@ void D3D11TimestampQueryPool::queryResults() {
         D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if (hr != S_OK || disjointData.Disjoint || !disjointData.Frequency) return;
 
-    for (size_t i = 0; i < timestamps.size(); ++i) {
+    for (uint32_t i = activeFirst; i < activeFirst + activeCount; ++i) {
         if (!written[i]) continue;
         UINT64 timestamp = 0;
         hr = deviceContext->immediateContext->GetData(
