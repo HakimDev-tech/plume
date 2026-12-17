@@ -201,8 +201,9 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     auto textures3D = device->createDescriptorSet(textureSetDesc);
     auto texturesCube = device->createDescriptorSet(textureSetDesc);
     auto samplers = device->createDescriptorSet(samplerSetDesc);
-    auto texture2D = device->createTexture(RenderTextureDesc::Texture2D(
-        4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto texture2D = device->createTexture(RenderTextureDesc::ColorTarget(
+        4, 4, RenderFormat::R8G8B8A8_UNORM,
+        RenderMultisampling(RenderSampleCount::COUNT_4)));
     auto texture3D = device->createTexture(RenderTextureDesc::Texture3D(
         4, 4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
     auto textureCube = device->createTexture(RenderTextureDesc::Texture(
@@ -341,6 +342,13 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
         nativeTextureSet->entries[logicalTextureIndex].shaderResource.Get()) {
         std::fprintf(stderr,
             "Bindless remap smoke: copy source was not bound at physical t0\\n");
+        return false;
+    }
+    D3D11_SHADER_RESOURCE_VIEW_DESC boundViewDesc = {};
+    boundView->GetDesc(&boundViewDesc);
+    if (boundViewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DMS) {
+        std::fprintf(stderr,
+            "Bindless remap smoke: MSAA source did not use a Texture2DMS SRV\\n");
         return false;
     }
 
