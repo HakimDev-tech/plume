@@ -138,6 +138,11 @@ bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
             static_cast<unsigned long>(hr));
         return false;
     }
+    std::fprintf(stderr,
+        "D3D11 DXGI swapchain buffers=%u size=%ux%u format=%u effect=%u flags=%u\\n",
+        desc.BufferCount, desc.Width, desc.Height,
+        static_cast<unsigned>(desc.Format), static_cast<unsigned>(desc.SwapEffect),
+        desc.Flags);
     backBuffers.resize(desc.BufferCount);
     for (UINT i = 0; i < desc.BufferCount; ++i) {
         hr = swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture));
