@@ -17,6 +17,7 @@ DXGI_FORMAT D3D11ToDXGIFormat(RenderFormat format) noexcept;
 struct D3D11Buffer final : RenderBuffer {
     D3D11DeviceContext *context = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Buffer> resource;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> constantPages;
     RenderBufferDesc desc;
     // CPU mirror for upload buffers; needed by D3D11 UpdateSubresource uploads.
     std::vector<uint8_t> uploadData;
@@ -29,6 +30,9 @@ struct D3D11Buffer final : RenderBuffer {
                 const void *initialData = nullptr);
     void *map(uint32_t subresource = 0, const RenderRange *readRange = nullptr) override;
     bool flushUploadData() noexcept;
+    bool flushConstantPage(uint32_t pageIndex) noexcept;
+    ID3D11Buffer *getConstantPage(uint64_t offset, UINT &firstConstant,
+                                  UINT &numConstants, uint32_t &pageIndex) const noexcept;
     void unmap(uint32_t subresource = 0, const RenderRange *writtenRange = nullptr) override;
     std::unique_ptr<RenderBufferFormattedView> createBufferFormattedView(RenderFormat format) override;
     void setName(const std::string &name) override;
@@ -97,6 +101,7 @@ struct D3D11DescriptorSet final : RenderDescriptorSet {
         bool fullBufferRange = false;
         bool assigned = false;
         Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
+        const D3D11Buffer *sourceBuffer = nullptr;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shaderResource;
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> unorderedAccess;
         Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
