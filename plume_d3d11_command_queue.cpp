@@ -354,9 +354,9 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         activeGraphicsPipelineLayout->rootDescriptors.size() == 3 &&
         range.binding == 3 && range.size == sizeof(uint32_t) &&
         boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
-        boundGraphicsDescriptorSets[1] && boundGraphicsDescriptorSets[1]->boundless &&
-        boundGraphicsDescriptorSets[2] && boundGraphicsDescriptorSets[2]->boundless &&
-        boundGraphicsDescriptorSets[3] && boundGraphicsDescriptorSets[3]->boundless &&
+        (!boundGraphicsDescriptorSets[1] || boundGraphicsDescriptorSets[1]->boundless) &&
+        (!boundGraphicsDescriptorSets[2] || boundGraphicsDescriptorSets[2]->boundless) &&
+        (!boundGraphicsDescriptorSets[3] || boundGraphicsDescriptorSets[3]->boundless) &&
         offset == 0 && size >= sizeof(uint32_t)) {
         // copy_common.hlsli and the MSAA resolve shaders expose one logical
         // ResourceDescriptorIndex. All four bindless sets remain attached to
