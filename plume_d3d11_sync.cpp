@@ -131,15 +131,13 @@ bool D3D11TimestampQueryPool::writeTimestamp(
     deferredContext->End(timestamps[index].Get());
     written[index] = true;
 
-    // The disjoint interval must cover every timestamp in the reset range.
-    // End it only after the final index has been written.
-    if (index == activeFirst + activeCount - 1) {
-        for (uint32_t i = activeFirst; i < activeFirst + activeCount; ++i) {
-            if (!written[i]) return true;
-        }
-        deferredContext->End(disjoint.Get());
-        rangeActive = false;
+    // End the disjoint interval only after every timestamp in the reset range
+    // has been recorded. Do not assume callers write indices in ascending order.
+    for (uint32_t i = activeFirst; i < activeFirst + activeCount; ++i) {
+        if (!written[i]) return true;
     }
+    deferredContext->End(disjoint.Get());
+    rangeActive = false;
     return true;
 }
 
