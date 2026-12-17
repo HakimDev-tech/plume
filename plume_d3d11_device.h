@@ -15,8 +15,6 @@ namespace plume {
 // Owns the native D3D11 device bootstrap objects. This is deliberately a
 // low-level building block; it is not yet a RenderDevice implementation.
 struct D3D11DeviceContext {
-    using ComPtr = Microsoft::WRL::ComPtr<IUnknown>;
-
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
     Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
     Microsoft::WRL::ComPtr<ID3D11Device> device;
