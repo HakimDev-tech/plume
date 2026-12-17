@@ -21,7 +21,13 @@ bool D3D11EventSync::create(ID3D11Device *device) noexcept {
 }
 
 bool D3D11EventSync::signal(ID3D11DeviceContext *context) noexcept {
-    if (!context || !query || (submitted && !completed)) return false;
+    if (!context || !query) return false;
+    if (submitted && !completed) {
+        const HRESULT status = context->GetData(query.Get(), nullptr, 0,
+                                                D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if (status == S_FALSE || FAILED(status)) return false;
+        completed = true;
+    }
     context->End(query.Get());
     submitted = true;
     completed = false;
@@ -53,7 +59,8 @@ bool D3D11EventSync::poll(ID3D11DeviceContext *context, bool *complete) noexcept
 
 bool D3D11EventSync::wait(ID3D11DeviceContext *context) noexcept {
     if (!context || !query) return false;
-    if (!submitted || completed) return true;
+    if (!submitted) return false;
+    if (completed) return true;
 
     context->Flush();
     unsigned int pendingPolls = 0;
