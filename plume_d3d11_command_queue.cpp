@@ -274,8 +274,8 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
                 context1->GSSetConstantBuffers1(slot, 1, &buffer, &first, &count);
                 context1->PSSetConstantBuffers1(slot, 1, &buffer, &first, &count);
             } else {
-                if (entry.numConstants * 16u > 65536u) {
-                    reject("constant-buffer descriptor exceeds D3D11.0 limits");
+                if (!entry.fullBufferRange || entry.numConstants * 16u > 65536u) {
+                    reject("D3D11.0 requires a full constant-buffer descriptor range no larger than 64 KiB");
                     return;
                 }
                 deferredContext->VSSetConstantBuffers(slot, 1, &buffer);
