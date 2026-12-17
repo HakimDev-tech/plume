@@ -266,11 +266,16 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
     auto &shadow = graphicsPushConstantData[rangeIndex];
     std::vector<uint8_t> remappedPushConstants;
     const void *pushData = data;
-    if (offset == 0 && size >= sizeof(uint32_t) &&
-        activeGraphicsPipelineLayout->descriptorSetRanges.size() == 2 &&
-        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless) {
+    constexpr uint32_t imguiTextureIndexOffset = 36; // ImGuiPushConstants::texture2DDescriptorIndex
+    if (activeGraphicsPipelineLayout->descriptorSetRanges.size() == 2 &&
+        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
+        offset <= imguiTextureIndexOffset &&
+        size >= imguiTextureIndexOffset + sizeof(uint32_t) - offset) {
+        const size_t localIndexOffset = imguiTextureIndexOffset - offset;
         uint32_t logicalIndex = 0;
-        std::memcpy(&logicalIndex, data, sizeof(logicalIndex));
+        std::memcpy(&logicalIndex,
+                    static_cast<const uint8_t *>(data) + localIndexOffset,
+                    sizeof(logicalIndex));
         const uint32_t logicalDescriptor = logicalIndex & 0x7fffffffu;
         auto *textureSet = boundGraphicsDescriptorSets[0];
         if (logicalDescriptor >= textureSet->entries.size() ||
@@ -287,7 +292,8 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         remappedPushConstants.assign(static_cast<const uint8_t *>(data),
                                      static_cast<const uint8_t *>(data) + size);
         const uint32_t physicalIndex = logicalIndex & 0x80000000u;
-        std::memcpy(remappedPushConstants.data(), &physicalIndex, sizeof(physicalIndex));
+        std::memcpy(remappedPushConstants.data() + localIndexOffset,
+                    &physicalIndex, sizeof(physicalIndex));
         pushData = remappedPushConstants.data();
     }
     std::memcpy(shadow.data() + offset, pushData, size);
@@ -338,6 +344,21 @@ void D3D11CommandList::setGraphicsDescriptorSet(RenderDescriptorSet *descriptorS
             return;
         }
         boundGraphicsDescriptorSets[setIndex] = native;
+        // The ImGui layout has one logical texture table and one sampler
+        // table; its sampler is fixed at s0 rather than indexed by SharedConstants.
+        if (activeGraphicsPipelineLayout->descriptorSetRanges.size() == 2 &&
+            setIndex == 1 && !native->ranges.empty() &&
+            native->ranges[0].type == RenderDescriptorRangeType::SAMPLER) {
+            if (native->entries.empty() || !native->entries[0].assigned ||
+                !native->entries[0].sampler) {
+                reject("ImGui boundless sampler table has no initialized sampler at index zero");
+                return;
+            }
+            ID3D11SamplerState *sampler = native->entries[0].sampler.Get();
+            deferredContext->VSSetSamplers(0, 1, &sampler);
+            deferredContext->GSSetSamplers(0, 1, &sampler);
+            deferredContext->PSSetSamplers(0, 1, &sampler);
+        }
         return;
     }
     if (setIndex < std::size(boundGraphicsDescriptorSets))
