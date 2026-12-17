@@ -118,6 +118,9 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     commands->setGraphicsDescriptorSet(samplers.get(), 1);
     commands->setGraphicsPushConstants(0, &imguiTextureIndex, 36, sizeof(imguiTextureIndex));
 
+    commands->resetQueryPool(timestamps, 0, 2);
+    commands->writeTimestamp(timestamps, 0);
+    commands->writeTimestamp(timestamps, 1);
     commands->end();
     auto *native = dynamic_cast<D3D11CommandList *>(commands.get());
     if (!native || !native->isExecutable()) {
@@ -125,14 +128,12 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
             native ? native->getError().c_str() : "command-list type mismatch");
         return false;
     }
-    commands->resetQueryPool(timestamps, 0, 2);
-    commands->writeTimestamp(timestamps, 0);
-    commands->writeTimestamp(timestamps, 1);
     const RenderCommandList *list = commands.get();
     queue->executeCommandLists(&list, 1, nullptr, 0, nullptr, 0, fence);
     queue->waitForCommandFence(fence);
     timestamps->queryResults();
-    return true;
+    const uint64_t *timestampResults = timestamps->getResults();
+    return timestampResults && (timestampResults[0] != 0 || timestampResults[1] != 0);
 }
 
 static bool runCopyQueueSmoke(RenderDevice *device, RenderCommandFence *fence) {
