@@ -28,11 +28,11 @@ D3D11_STENCIL_OP stencilOp(RenderStencilOp value) {
     case RenderStencilOp::KEEP: return D3D11_STENCIL_OP_KEEP;
     case RenderStencilOp::ZERO: return D3D11_STENCIL_OP_ZERO;
     case RenderStencilOp::REPLACE: return D3D11_STENCIL_OP_REPLACE;
-    case RenderStencilOp::INCREMENT_AND_CLAMP: return D3D11_STENCIL_OP_INCR;
-    case RenderStencilOp::DECREMENT_AND_CLAMP: return D3D11_STENCIL_OP_DECR;
+    case RenderStencilOp::INCREMENT_AND_CLAMP: return D3D11_STENCIL_OP_INCR_SAT;
+    case RenderStencilOp::DECREMENT_AND_CLAMP: return D3D11_STENCIL_OP_DECR_SAT;
     case RenderStencilOp::INVERT: return D3D11_STENCIL_OP_INVERT;
-    case RenderStencilOp::INCREMENT_AND_WRAP: return D3D11_STENCIL_OP_INCR_SAT;
-    case RenderStencilOp::DECREMENT_AND_WRAP: return D3D11_STENCIL_OP_DECR_SAT;
+    case RenderStencilOp::INCREMENT_AND_WRAP: return D3D11_STENCIL_OP_INCR;
+    case RenderStencilOp::DECREMENT_AND_WRAP: return D3D11_STENCIL_OP_DECR;
     default: return D3D11_STENCIL_OP_KEEP;
     }
 }
@@ -192,7 +192,7 @@ D3D11GraphicsPipeline::D3D11GraphicsPipeline(
             vs->bytecode.size(), &inputLayout);
         if (FAILED(hr)) { error = "CreateInputLayout failed; DXBC input signature does not match."; return; }
     }
-    inputSlots.assign(desc.inputSlots, desc.inputSlots + desc.inputSlotsCount);
+    if (desc.inputSlotsCount) inputSlots.assign(desc.inputSlots, desc.inputSlots + desc.inputSlotsCount);
 
     D3D11_RASTERIZER_DESC raster = {};
     raster.FillMode = D3D11_FILL_SOLID;
