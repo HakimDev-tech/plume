@@ -341,6 +341,32 @@ void D3D11CommandList::setGraphicsPushConstants(uint32_t rangeIndex, const void 
         std::memcpy(remappedPushConstants.data() + localIndexOffset,
                     &physicalIndex, sizeof(physicalIndex));
         pushData = remappedPushConstants.data();
+    } else if (activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
+        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
+        !boundGraphicsDescriptorSets[1] && !boundGraphicsDescriptorSets[2] &&
+        !boundGraphicsDescriptorSets[3] && offset == 0 && size >= sizeof(uint32_t)) {
+        // copy_common.hlsli exposes a single ResourceDescriptorIndex push
+        // constant. Its D3D11 table is compacted to t0 for the copy draw.
+        uint32_t logicalIndex = 0;
+        std::memcpy(&logicalIndex, data, sizeof(logicalIndex));
+        auto *textureSet = boundGraphicsDescriptorSets[0];
+        if (logicalIndex >= textureSet->entries.size() ||
+            !textureSet->entries[logicalIndex].assigned ||
+            !textureSet->entries[logicalIndex].shaderResource) {
+            reject("copy shader bindless texture index does not reference an assigned D3D11 SRV");
+            return;
+        }
+        ID3D11ShaderResourceView *view =
+            textureSet->entries[logicalIndex].shaderResource.Get();
+        deferredContext->VSSetShaderResources(0, 1, &view);
+        deferredContext->GSSetShaderResources(0, 1, &view);
+        deferredContext->PSSetShaderResources(0, 1, &view);
+        remappedPushConstants.assign(static_cast<const uint8_t *>(data),
+                                     static_cast<const uint8_t *>(data) + size);
+        const uint32_t physicalIndex = 0;
+        std::memcpy(remappedPushConstants.data(), &physicalIndex,
+                    sizeof(physicalIndex));
+        pushData = remappedPushConstants.data();
     }
     std::memcpy(shadow.data() + offset, pushData, size);
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -494,6 +520,81 @@ void D3D11CommandList::setGraphicsRootDescriptor(RenderBufferReference reference
         float halfPixelOffsetY;
         float alphaThreshold;
     };
+    struct GammaConstantsLayout {
+        float gammaR;
+        float gammaG;
+        float gammaB;
+        uint32_t textureDescriptorIndex;
+        int32_t viewportOffsetX;
+        int32_t viewportOffsetY;
+        int32_t viewportWidth;
+        int32_t viewportHeight;
+    };
+    if (rootDescriptorIndex == 2 &&
+        activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
+        boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[0]->boundless &&
+        !boundGraphicsDescriptorSets[1] && !boundGraphicsDescriptorSets[2] &&
+        !boundGraphicsDescriptorSets[3] &&
+        buffer->desc.heapType == RenderHeapType::UPLOAD &&
+        reference.offset <= buffer->uploadData.size() &&
+        sizeof(GammaConstantsLayout) <= buffer->uploadData.size() - reference.offset) {
+        GammaConstantsLayout constants = {};
+        std::memcpy(&constants, buffer->uploadData.data() + reference.offset,
+                    sizeof(constants));
+        auto *textureSet = boundGraphicsDescriptorSets[0];
+        const uint32_t logicalIndex = constants.textureDescriptorIndex;
+        if (logicalIndex >= textureSet->entries.size() ||
+            !textureSet->entries[logicalIndex].assigned ||
+            !textureSet->entries[logicalIndex].shaderResource) {
+            reject("gamma correction texture index does not reference an assigned D3D11 SRV");
+            return;
+        }
+        ID3D11ShaderResourceView *view =
+            textureSet->entries[logicalIndex].shaderResource.Get();
+        deferredContext->VSSetShaderResources(0, 1, &view);
+        deferredContext->GSSetShaderResources(0, 1, &view);
+        deferredContext->PSSetShaderResources(0, 1, &view);
+        constants.textureDescriptorIndex = 0;
+        constexpr UINT sharedBytes = 288;
+        if (!remappedSharedConstantBuffer) {
+            D3D11_BUFFER_DESC desc = {};
+            desc.ByteWidth = sharedBytes;
+            desc.Usage = D3D11_USAGE_DYNAMIC;
+            desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            const HRESULT hr = queue->deviceContext->device->CreateBuffer(
+                &desc, nullptr, &remappedSharedConstantBuffer);
+            if (FAILED(hr) || !remappedSharedConstantBuffer) {
+                reject("creating the D3D11 gamma SharedConstants CBV failed");
+                return;
+            }
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(deferredContext->Map(remappedSharedConstantBuffer.Get(), 0,
+                D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            reject("mapping the D3D11 gamma SharedConstants CBV failed");
+            return;
+        }
+        std::memset(mapped.pData, 0, sharedBytes);
+        std::memcpy(mapped.pData, &constants, sizeof(constants));
+        deferredContext->Unmap(remappedSharedConstantBuffer.Get(), 0);
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
+        deferredContext->QueryInterface(IID_PPV_ARGS(&context1));
+        ID3D11Buffer *nativeBuffer = remappedSharedConstantBuffer.Get();
+        if (context1) {
+            const UINT first = 0;
+            const UINT count = 2;
+            context1->VSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+            context1->GSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+            context1->PSSetConstantBuffers1(root.shaderRegister, 1, &nativeBuffer, &first, &count);
+        } else {
+            deferredContext->VSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+            deferredContext->GSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+            deferredContext->PSSetConstantBuffers(root.shaderRegister, 1, &nativeBuffer);
+        }
+        return;
+    }
+
     if (rootDescriptorIndex == 2 &&
         activeGraphicsPipelineLayout->descriptorSetRanges.size() >= 4 &&
         boundGraphicsDescriptorSets[0] && boundGraphicsDescriptorSets[1] &&
