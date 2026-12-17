@@ -237,6 +237,7 @@ bool D3D11RenderSwapChain::present(
         return false;
     }
 
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     for (uint32_t i = 0; i < waitSemaphoreCount; ++i) {
         auto *sync = dynamic_cast<D3D11EventSync *>(waitSemaphores[i]);
         if (!sync || !sync->wait(context->immediateContext.Get()))
@@ -247,6 +248,7 @@ bool D3D11RenderSwapChain::present(
 
 void D3D11RenderSwapChain::wait() {
     if (!valid || !context || !context->immediateContext) return;
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     D3D11EventSync fence;
     if (fence.create(context->device.Get()) &&
         fence.signal(context->immediateContext.Get())) {
@@ -263,6 +265,7 @@ bool D3D11RenderSwapChain::resize() {
     if (!width || !height) return false;
 
     wait();
+    std::lock_guard<std::mutex> lock(context->immediateContextMutex);
     textures.clear();
     if (!native.resize(width, height) || !rebuildBackbufferTextures()) {
         valid = false;
