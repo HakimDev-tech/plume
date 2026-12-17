@@ -88,6 +88,8 @@ elseif(WIN32)
         plume_d3d11_command_queue.h
         plume_d3d11_resources.cpp
         plume_d3d11_resources.h
+        plume_d3d11_pipeline.cpp
+        plume_d3d11_pipeline.h
         ${CMAKE_CURRENT_SOURCE_DIR}/contrib/D3D12MemoryAllocator/src/D3D12MemAlloc.cpp
     )
 endif()
