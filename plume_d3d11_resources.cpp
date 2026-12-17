@@ -321,6 +321,40 @@ D3D11Texture::D3D11Texture(D3D11DeviceContext *ctx, const RenderTextureDesc &tex
     valid = true;
 }
 
+D3D11Texture::D3D11Texture(D3D11DeviceContext *ctx,
+                                   ID3D11Texture2D *externalTexture,
+                                   RenderFormat textureFormat)
+    : context(ctx) {
+    if (!context || !context->isValid() || !externalTexture ||
+        D3D11ToDXGIFormat(textureFormat) == DXGI_FORMAT_UNKNOWN) {
+        error = "Invalid external D3D11 texture supplied for wrapping.";
+        return;
+    }
+
+    D3D11_TEXTURE2D_DESC native = {};
+    externalTexture->GetDesc(&native);
+    if (native.SampleDesc.Count != 1 ||
+        native.Format != D3D11ToDXGIFormat(textureFormat) ||
+        !(native.BindFlags & D3D11_BIND_RENDER_TARGET)) {
+        error = "External swapchain texture must be single-sampled and render-target compatible.";
+        return;
+    }
+
+    desc.dimension = RenderTextureDimension::TEXTURE_2D;
+    desc.width = native.Width;
+    desc.height = native.Height;
+    desc.depth = 1;
+    desc.mipLevels = native.MipLevels;
+    desc.arraySize = native.ArraySize;
+    desc.multisampling.sampleCount = native.SampleDesc.Count;
+    desc.format = textureFormat;
+    desc.flags = RenderTextureFlag::RENDER_TARGET;
+
+    texture2D = externalTexture;
+    resource = texture2D;
+    valid = true;
+}
+
 std::unique_ptr<RenderTextureView> D3D11Texture::createTextureView(
     const RenderTextureViewDesc &viewDesc) const {
     auto view = std::make_unique<D3D11TextureView>(this, viewDesc);
