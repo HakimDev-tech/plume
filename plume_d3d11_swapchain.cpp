@@ -16,7 +16,11 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     releaseBackBuffers();
 
     Microsoft::WRL::ComPtr<IDXGIFactory2> factory2;
-    if (FAILED(context->factory.As(&factory2))) return false;
+    if (FAILED(context->factory.As(&factory2))) {
+        context = nullptr;
+        window = nullptr;
+        return false;
+    }
 
     BOOL tearing = FALSE;
     Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
@@ -27,7 +31,11 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 
     RECT rc = {};
-    if (!GetClientRect(window, &rc)) return false;
+    if (!GetClientRect(window, &rc)) {
+        context = nullptr;
+        window = nullptr;
+        return false;
+    }
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     desc.Width = static_cast<UINT>(std::max<LONG>(1, rc.right - rc.left));
     desc.Height = static_cast<UINT>(std::max<LONG>(1, rc.bottom - rc.top));
@@ -115,7 +123,10 @@ bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
     return true;
 }
 
-void D3D11NativeSwapChain::releaseBackBuffers() noexcept { backBuffers.clear(); }
+void D3D11NativeSwapChain::releaseBackBuffers() noexcept {
+    backBuffers.clear();
+    currentBufferIndex = 0;
+}
 
 ID3D11RenderTargetView *D3D11NativeSwapChain::getCurrentRenderTargetView() const noexcept {
     return currentBufferIndex < backBuffers.size()
