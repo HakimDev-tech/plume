@@ -50,7 +50,7 @@ struct D3D11TimestampQueryPool final : RenderQueryPool {
     bool rangeActive = false;
     bool valid = false;
 
-    bool create(D3D11DeviceContext *context, uint32_t queryCount) noexcept;
+    bool create(D3D11DeviceContext *context, uint32_t queryCount);
     bool beginRange(ID3D11DeviceContext *deferredContext,
                     uint32_t first, uint32_t count) noexcept;
     bool writeTimestamp(ID3D11DeviceContext *deferredContext,
