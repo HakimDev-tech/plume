@@ -729,6 +729,8 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
             return;
         }
         entry.constantBuffer = native->resource;
+        entry.assigned = true;
+        error.clear();
         return;
     }
     if (entry.type == RenderDescriptorRangeType::BYTE_ADDRESS_BUFFER) {
@@ -747,6 +749,7 @@ void D3D11DescriptorSet::setBuffer(uint32_t index, const RenderBuffer *buffer,
         const HRESULT hr = native->context->device->CreateShaderResourceView(
             native->resource.Get(), &view, &entry.shaderResource);
         if (FAILED(hr)) error = "CreateShaderResourceView failed for raw buffer.";
+        else { entry.assigned = true; error.clear(); }
         return;
     }
     error = "setBuffer used with a descriptor range that is not a buffer type.";
@@ -771,6 +774,8 @@ void D3D11DescriptorSet::setTexture(uint32_t index, const RenderTexture *texture
             return;
         }
         entries[index].shaderResource = view->srv;
+        entries[index].assigned = true;
+        error.clear();
     } else {
         RenderTextureViewDesc viewDesc;
         viewDesc.format = native->desc.format;
@@ -782,6 +787,8 @@ void D3D11DescriptorSet::setTexture(uint32_t index, const RenderTexture *texture
             return;
         }
         entries[index].shaderResource = nativeView->srv;
+        entries[index].assigned = true;
+        error.clear();
     }
 }
 
@@ -797,6 +804,8 @@ void D3D11DescriptorSet::setSampler(uint32_t index, const RenderSampler *sampler
         return;
     }
     entries[index].sampler = native->state;
+    entries[index].assigned = true;
+    error.clear();
 }
 
 void D3D11DescriptorSet::setAccelerationStructure(uint32_t,
