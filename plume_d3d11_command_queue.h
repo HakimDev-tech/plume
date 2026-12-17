@@ -28,6 +28,7 @@ struct D3D11CommandList final : RenderCommandList {
     const D3D11PipelineLayout *activeGraphicsPipelineLayout = nullptr;
     const D3D11GraphicsPipeline *activeGraphicsPipeline = nullptr;
     const D3D11Framebuffer *activeFramebuffer = nullptr;
+    bool scissorRectSet = false;
     std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> graphicsPushConstantBuffers;
     std::vector<std::vector<uint8_t>> graphicsPushConstantData;
     D3D11DescriptorSet *boundGraphicsDescriptorSets[4] = {};
