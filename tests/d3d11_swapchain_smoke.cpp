@@ -428,16 +428,18 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
                 stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
         const auto *pixel = static_cast<const uint8_t *>(mapped.pData) +
             (2u * mapped.RowPitch) + (2u * 4u);
+        const uint8_t red = pixel[0], green = pixel[1];
+        const uint8_t blue = pixel[2], alpha = pixel[3];
         const bool pixelMatches =
-            std::abs(static_cast<int>(pixel[0]) - 64) <= 2 &&
-            std::abs(static_cast<int>(pixel[1]) - 128) <= 2 &&
-            std::abs(static_cast<int>(pixel[2]) - 191) <= 2 &&
-            pixel[3] >= 253;
+            std::abs(static_cast<int>(red) - 64) <= 2 &&
+            std::abs(static_cast<int>(green) - 128) <= 2 &&
+            std::abs(static_cast<int>(blue) - 191) <= 2 &&
+            alpha >= 253;
         nativeDevice->context.immediateContext->Unmap(stagingTexture.Get(), 0);
         if (!pixelMatches) {
             std::fprintf(stderr,
                 "MSAA descriptor remap smoke: output pixel mismatch (%u,%u,%u,%u)\\n",
-                pixel[0], pixel[1], pixel[2], pixel[3]);
+                red, green, blue, alpha);
             return false;
         }
     }
