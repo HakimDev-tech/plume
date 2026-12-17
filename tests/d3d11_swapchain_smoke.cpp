@@ -42,20 +42,38 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     RenderPushConstantRange uiPush(0, 0, 0, 40, RenderShaderStageFlag::PIXEL);
     RenderPipelineLayoutDesc uiLayoutDesc(&uiPush, 1, uiSets, 2);
     auto uiLayout = device->createPipelineLayout(uiLayoutDesc);
-    auto textures = device->createDescriptorSet(textureSetDesc);
+    auto textures2D = device->createDescriptorSet(textureSetDesc);
+    auto textures3D = device->createDescriptorSet(textureSetDesc);
+    auto texturesCube = device->createDescriptorSet(textureSetDesc);
     auto samplers = device->createDescriptorSet(samplerSetDesc);
-    auto texture = device->createTexture(RenderTextureDesc::Texture2D(
+    auto texture2D = device->createTexture(RenderTextureDesc::Texture2D(
         4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto texture3D = device->createTexture(RenderTextureDesc::Texture3D(
+        4, 4, 4, 1, RenderFormat::R8G8B8A8_UNORM));
+    auto textureCube = device->createTexture(RenderTextureDesc::Texture(
+        RenderTextureDimension::TEXTURE_2D, 4, 4, 1, 1, 6,
+        RenderFormat::R8G8B8A8_UNORM, RenderTextureFlag::CUBE));
+    auto cubeView = textureCube
+        ? textureCube->createTextureView(
+            RenderTextureViewDesc::TextureCube(RenderFormat::R8G8B8A8_UNORM))
+        : nullptr;
     auto sampler = device->createSampler(RenderSamplerDesc());
     auto upload = device->createBuffer(RenderBufferDesc::UploadBuffer(
         65536, RenderBufferFlag::CONSTANT |
                RenderBufferFlag::VERTEX | RenderBufferFlag::INDEX));
-    if (!mainLayout || !uiLayout || !textures || !samplers ||
-        !texture || !sampler || !upload) return false;
+    if (!mainLayout || !uiLayout || !textures2D || !textures3D ||
+        !texturesCube || !samplers || !texture2D || !texture3D ||
+        !textureCube || !cubeView || !sampler || !upload) return false;
     constexpr uint32_t logicalTextureIndex = 12345;
+    constexpr uint32_t logicalTexture3DIndex = 23456;
+    constexpr uint32_t logicalTextureCubeIndex = 34567;
     constexpr uint32_t logicalSamplerIndex = 54321;
-    textures->setTexture(0, texture.get(), RenderTextureLayout::SHADER_READ);
-    textures->setTexture(logicalTextureIndex, texture.get(), RenderTextureLayout::SHADER_READ);
+    textures2D->setTexture(0, texture2D.get(), RenderTextureLayout::SHADER_READ);
+    textures2D->setTexture(logicalTextureIndex, texture2D.get(), RenderTextureLayout::SHADER_READ);
+    textures3D->setTexture(0, texture3D.get(), RenderTextureLayout::SHADER_READ);
+    textures3D->setTexture(logicalTexture3DIndex, texture3D.get(), RenderTextureLayout::SHADER_READ);
+    texturesCube->setTexture(0, textureCube.get(), RenderTextureLayout::SHADER_READ, cubeView.get());
+    texturesCube->setTexture(logicalTextureCubeIndex, textureCube.get(), RenderTextureLayout::SHADER_READ, cubeView.get());
     samplers->setSampler(0, sampler.get());
     samplers->setSampler(logicalSamplerIndex, sampler.get());
 
@@ -84,6 +102,8 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     std::memset(memory, 0, 65536);
     SharedConstants shared = {};
     shared.texture2DIndices[0] = logicalTextureIndex;
+    shared.texture3DIndices[0] = logicalTexture3DIndex;
+    shared.textureCubeIndices[0] = logicalTextureCubeIndex;
     shared.samplerIndices[0] = logicalSamplerIndex;
     std::memcpy(memory, &shared, sizeof(shared));
     upload->unmap();
@@ -94,9 +114,9 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
 
     // Main game layout: 3 texture spaces + sampler space + shared CBV.
     commands->setGraphicsPipelineLayout(mainLayout.get());
-    commands->setGraphicsDescriptorSet(textures.get(), 0);
-    commands->setGraphicsDescriptorSet(textures.get(), 1);
-    commands->setGraphicsDescriptorSet(textures.get(), 2);
+    commands->setGraphicsDescriptorSet(textures2D.get(), 0);
+    commands->setGraphicsDescriptorSet(textures3D.get(), 1);
+    commands->setGraphicsDescriptorSet(texturesCube.get(), 2);
     commands->setGraphicsDescriptorSet(samplers.get(), 3);
     commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
@@ -110,7 +130,7 @@ static bool runBindlessRemapSmoke(RenderDevice *device,
     std::memcpy(memory, &gamma, sizeof(gamma));
     upload->unmap();
     commands->setGraphicsPipelineLayout(mainLayout.get());
-    commands->setGraphicsDescriptorSet(textures.get(), 0);
+    commands->setGraphicsDescriptorSet(textures2D.get(), 0);
     commands->setGraphicsRootDescriptor(upload->at(0), 2);
 
     // Copy shaders: one logical texture index in push constants.
