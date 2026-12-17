@@ -924,6 +924,10 @@ int main() {
             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
             nullptr, nullptr, instance, nullptr);
         if (window) {
+            // A visible, non-activating window gives DXGI a real client surface
+            // on hosted runners; a never-shown HWND can expose only buffer zero.
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+            UpdateWindow(window);
             auto swapChain = queue->createSwapChain(
                 RenderSwapChainDesc(window, RenderFormat::R8G8B8A8_UNORM, 2));
             if (swapChain) {
