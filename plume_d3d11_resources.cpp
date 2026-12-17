@@ -837,7 +837,7 @@ void D3D11DescriptorSet::setTexture(uint32_t index, const RenderTexture *texture
     }
     if (textureView) {
         auto *view = dynamic_cast<const D3D11TextureView *>(textureView);
-        if (!view || !view->valid || !view->srv) {
+        if (!view || !view->valid || !view->srv || view->texture != native) {
             error = "Texture descriptor requires a valid D3D11 SRV view.";
             return;
         }
