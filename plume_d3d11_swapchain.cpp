@@ -85,6 +85,36 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     if (!resize(desc.Width, desc.Height)) {
         releaseBackBuffers();
         swapChain.Reset();
+
+        // A hosted WARP window may create a tearing-enabled swapchain but
+        // reject one of its flip buffers. Retry the entire initialization
+        // without the optional tearing flag before giving up.
+        if (flags != 0) {
+            flags = 0;
+            allowTearing = false;
+            desc.Flags = 0;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
+                                                   &desc, nullptr, nullptr, &swapChain);
+            if (FAILED(hr)) {
+                desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+                hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
+                                                       &desc, nullptr, nullptr, &swapChain);
+            }
+            if (SUCCEEDED(hr) && swapChain) {
+                factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
+                if (resize(desc.Width, desc.Height)) {
+                    syncInterval = 1;
+                    return true;
+                }
+                releaseBackBuffers();
+                swapChain.Reset();
+            }
+            std::fprintf(stderr,
+                "D3D11 DXGI retry without tearing failed (HRESULT=0x%08lX).\\n",
+                static_cast<unsigned long>(hr));
+        }
+
         context = nullptr;
         window = nullptr;
         return false;
