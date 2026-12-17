@@ -80,6 +80,7 @@ DXGI_FORMAT D3D11ToDXGIFormat(RenderFormat format) noexcept {
     case RenderFormat::R16G16_SNORM: return DXGI_FORMAT_R16G16_SNORM;
     case RenderFormat::R16G16_SINT: return DXGI_FORMAT_R16G16_SINT;
     case RenderFormat::D32_FLOAT: return DXGI_FORMAT_R32_TYPELESS;
+    case RenderFormat::D32_FLOAT_S8_UINT: return DXGI_FORMAT_R32G8X24_TYPELESS;
     case RenderFormat::R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
     case RenderFormat::R32_UINT: return DXGI_FORMAT_R32_UINT;
     case RenderFormat::R32_SINT: return DXGI_FORMAT_R32_SINT;
@@ -416,7 +417,8 @@ D3D11TextureView::D3D11TextureView(const D3D11Texture *textureResource,
     if (td.flags & (RenderTextureFlag::RENDER_TARGET | RenderTextureFlag::DEPTH_TARGET)) {
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
         srvDesc.Format = RenderFormatIsDepth(td.format)
-            ? (td.format == RenderFormat::D16_UNORM ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT)
+            ? (td.format == RenderFormat::D16_UNORM ? DXGI_FORMAT_R16_UNORM :
+               td.format == RenderFormat::D32_FLOAT_S8_UINT ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : DXGI_FORMAT_R32_FLOAT)
             : format;
         if (td.dimension == RenderTextureDimension::TEXTURE_2D) {
             if (td.multisampling.sampleCount > 1) {
@@ -493,8 +495,8 @@ D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
         if (framebufferDesc.colorAttachmentViews && framebufferDesc.colorAttachmentViews[i]) {
             auto *view = dynamic_cast<const D3D11TextureView *>(framebufferDesc.colorAttachmentViews[i]);
-            if (!view || !view->valid || !view->rtv) {
-                error = "Framebuffer color attachment view is not a valid D3D11 RTV.";
+            if (!view || !view->valid || !view->rtv || view->texture != texture) {
+                error = "Framebuffer color attachment view is invalid or belongs to another texture.";
                 return;
             }
             target = view->rtv;
@@ -514,15 +516,36 @@ D3D11Framebuffer::D3D11Framebuffer(D3D11DeviceContext *ctx,
             error = "Framebuffer depth attachment is invalid, mismatched, or lacks DEPTH_TARGET usage.";
             return;
         }
+        depthFormat = texture->desc.format;
         if (framebufferDesc.depthAttachmentView) {
             auto *view = dynamic_cast<const D3D11TextureView *>(framebufferDesc.depthAttachmentView);
-            if (!view || !view->valid || !view->dsv) {
-                error = "Framebuffer depth attachment view is not a valid D3D11 DSV.";
+            if (!view || !view->valid || !view->dsv || view->texture != texture) {
+                error = "Framebuffer depth attachment view is invalid or belongs to another texture.";
+                return;
+            }
+            D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc = {};
+            view->dsv->GetDesc(&viewDesc);
+            if (depthReadOnly && !(viewDesc.Flags & D3D11_DSV_READ_ONLY_DEPTH)) {
+                error = "Read-only depth attachment requires a read-only DSV.";
                 return;
             }
             depthView = view->dsv;
         } else {
-            const HRESULT hr = context->device->CreateDepthStencilView(texture->resource.Get(), nullptr, &depthView);
+            D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc = {};
+            viewDesc.Format = depthViewFormat(texture->desc.format);
+            if (texture->desc.multisampling.sampleCount > 1) {
+                viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS;
+            } else {
+                viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                viewDesc.Texture2D.MipSlice = 0;
+            }
+            if (depthReadOnly) {
+                viewDesc.Flags |= D3D11_DSV_READ_ONLY_DEPTH;
+                if (RenderFormatIsStencil(texture->desc.format))
+                    viewDesc.Flags |= D3D11_DSV_READ_ONLY_STENCIL;
+            }
+            const HRESULT hr = context->device->CreateDepthStencilView(
+                texture->resource.Get(), &viewDesc, &depthView);
             if (FAILED(hr)) {
                 error = "CreateDepthStencilView failed for framebuffer depth attachment.";
                 return;
