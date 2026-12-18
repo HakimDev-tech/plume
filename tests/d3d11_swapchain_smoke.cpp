@@ -967,8 +967,50 @@ int main() {
 
                 SetWindowPos(window, nullptr, 0, 0, 480, 360,
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-                if (swapChain->needsResize() && !swapChain->resize())
+                if (!swapChain->needsResize())
+                    return fail(46, "window resize did not invalidate DXGI buffers");
+                if (!swapChain->resize())
                     return fail(46, "resize DXGI swapchain");
+
+                // A successful ResizeBuffers is not sufficient: reacquire the
+                // new backbuffer, render to it, and present it. This catches
+                // stale backbuffer/RTV state and broken post-resize acquisition.
+                swapChain->wait();
+                uint32_t resizedImageIndex = 0;
+                if (!swapChain->acquireTexture(nullptr, &resizedImageIndex))
+                    return fail(47, "acquire DXGI swapchain image after resize");
+                const RenderTexture *resizedBackbuffer =
+                    swapChain->getTexture(resizedImageIndex);
+                if (!resizedBackbuffer)
+                    return fail(48, "get DXGI swapchain backbuffer after resize");
+                const RenderTexture *resizedBackbuffers[] = { resizedBackbuffer };
+                auto resizedFramebuffer = device->createFramebuffer(
+                    RenderFramebufferDesc(resizedBackbuffers, 1));
+                if (!resizedFramebuffer)
+                    return fail(49, "create DXGI framebuffer after resize");
+                auto resizedCommands = queue->createCommandList();
+                if (!resizedCommands)
+                    return fail(50, "create DXGI command list after resize");
+                resizedCommands->begin();
+                resizedCommands->setFramebuffer(resizedFramebuffer.get());
+                resizedCommands->clearColor(0,
+                    RenderColor(0.3f, 0.2f, 0.1f, 1.0f));
+                resizedCommands->end();
+                auto *nativeResizedCommands =
+                    dynamic_cast<D3D11CommandList *>(resizedCommands.get());
+                if (!nativeResizedCommands ||
+                    !nativeResizedCommands->isExecutable())
+                    return fail(51, nativeResizedCommands
+                        ? nativeResizedCommands->getError().c_str()
+                        : "DXGI post-resize command-list type mismatch");
+                const RenderCommandList *resizedList = resizedCommands.get();
+                queue->executeCommandLists(&resizedList, 1, nullptr, 0,
+                    nullptr, 0, fence.get());
+                queue->waitForCommandFence(fence.get());
+                if (!swapChain->present(resizedImageIndex, nullptr, 0))
+                    return fail(52, "present DXGI swapchain image after resize");
+                resizedCommands.reset();
+                resizedFramebuffer.reset();
                 swapChain->wait();
             } else {
                 std::puts("DXGI swapchain smoke skipped: this Windows runner has no usable HWND swapchain session.");
