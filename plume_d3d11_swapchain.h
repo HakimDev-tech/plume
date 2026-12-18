@@ -46,6 +46,7 @@ struct D3D11NativeSwapChain {
     bool isVsyncEnabled() const noexcept;
     bool resize();
     bool resize(UINT width, UINT height);
+    bool acquireBackBuffers();
     void releaseBackBuffers() noexcept;
     ID3D11RenderTargetView *getCurrentRenderTargetView() const noexcept;
     UINT getCurrentBufferIndex() const noexcept;
