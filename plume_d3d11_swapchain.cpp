@@ -104,10 +104,9 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     if (!initialized) {
         std::fprintf(stderr,
             "D3D11 DXGI swapchain initialization exhausted all supported flip configurations "
-            "(last CreateSwapChain HRESULT=0x%08lX, HWND=%p, client=%ux%u, "
-            "buffers=%u, format=%u).\\n",
-            static_cast<unsigned long>(hr), static_cast<void *>(window),
-            desc.Width, desc.Height, desc.BufferCount,
+            "(HWND=%p, client=%ux%u, buffers=%u, format=%u). "
+            "See the preceding CreateSwapChain/GetBuffer diagnostics.\n",
+            static_cast<void *>(window), desc.Width, desc.Height, desc.BufferCount,
             static_cast<unsigned>(desc.Format));
         context = nullptr;
         window = nullptr;
