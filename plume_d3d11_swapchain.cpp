@@ -139,7 +139,7 @@ bool D3D11NativeSwapChain::acquireBackBuffers() {
     hr = swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffers[0].texture));
     if (FAILED(hr)) {
         std::fprintf(stderr,
-            "D3D11 DXGI GetBuffer(0) failed (HRESULT=0x%08lX).\\n",
+            "D3D11 DXGI GetBuffer(0) failed (HRESULT=0x%08lX).\n",
             static_cast<unsigned long>(hr));
         releaseBackBuffers();
         return false;
@@ -148,7 +148,7 @@ bool D3D11NativeSwapChain::acquireBackBuffers() {
         nullptr, &backBuffers[0].renderTargetView);
     if (FAILED(hr)) {
         std::fprintf(stderr,
-            "D3D11 DXGI CreateRenderTargetView(0) failed (HRESULT=0x%08lX).\\n",
+            "D3D11 DXGI CreateRenderTargetView(0) failed (HRESULT=0x%08lX).\n",
             static_cast<unsigned long>(hr));
         releaseBackBuffers();
         return false;
