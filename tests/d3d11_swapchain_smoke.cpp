@@ -958,6 +958,13 @@ int main() {
                 if (!swapChain->present(imageIndex, nullptr, 0))
                     return fail(45, "present DXGI swapchain image");
 
+                // DXGI ResizeBuffers requires every application-held reference
+                // to the old backbuffer to be released. The framebuffer owns an
+                // RTV reference, and the deferred command list can retain its
+                // recorded resource references even after execution completes.
+                presentCommands.reset();
+                swapFramebuffer.reset();
+
                 SetWindowPos(window, nullptr, 0, 0, 480, 360,
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 if (swapChain->needsResize() && !swapChain->resize())
