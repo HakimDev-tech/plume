@@ -58,69 +58,62 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     desc.Flags = flags;
 
-    auto createWithFlags = [&](UINT creationFlags) -> HRESULT {
+    auto tryConfiguration = [&](DXGI_SWAP_EFFECT effect, UINT creationFlags) -> bool {
+        swapChain.Reset();
+        releaseBackBuffers();
+        desc.SwapEffect = effect;
         desc.Flags = creationFlags;
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        HRESULT result = factory2->CreateSwapChainForHwnd(
+        HRESULT createResult = factory2->CreateSwapChainForHwnd(
             context->device.Get(), window, &desc, nullptr, nullptr, &swapChain);
-        if (FAILED(result)) {
-            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-            result = factory2->CreateSwapChainForHwnd(
-                context->device.Get(), window, &desc, nullptr, nullptr, &swapChain);
+        if (FAILED(createResult)) {
+            hr = createResult;
+            std::fprintf(stderr,
+                "D3D11 DXGI CreateSwapChainForHwnd(effect=%u, flags=%u) failed "
+                "(HRESULT=0x%08lX).\\n",
+                static_cast<unsigned>(effect), creationFlags,
+                static_cast<unsigned long>(createResult));
+            return false;
         }
-        return result;
+
+        factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
+        if (!acquireBackBuffers()) {
+            // acquireBackBuffers logs the exact failing GetDesc1/GetBuffer/RTV HRESULT.
+            releaseBackBuffers();
+            swapChain.Reset();
+            return false;
+        }
+        flags = creationFlags;
+        allowTearing = (creationFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+        syncInterval = 1;
+        return true;
     };
 
-    hr = createWithFlags(flags);
-    if (FAILED(hr) && flags != 0) {
-        // Tearing is optional. Retry both supported flip effects without it.
-        flags = 0;
-        allowTearing = false;
-        hr = createWithFlags(0);
+    const UINT requestedFlags = flags;
+    bool initialized = tryConfiguration(DXGI_SWAP_EFFECT_FLIP_DISCARD, requestedFlags);
+    if (!initialized)
+        initialized = tryConfiguration(DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, requestedFlags);
+
+    // Tearing is an optional optimization. Retry both flip models without it
+    // if either creation or initial backbuffer acquisition fails.
+    if (!initialized && requestedFlags != 0) {
+        initialized = tryConfiguration(DXGI_SWAP_EFFECT_FLIP_DISCARD, 0);
+        if (!initialized)
+            initialized = tryConfiguration(DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0);
     }
-    if (FAILED(hr)) {
+
+    if (!initialized) {
         std::fprintf(stderr,
-            "D3D11 DXGI CreateSwapChainForHwnd failed (HRESULT=0x%08lX, HWND=%p, "
-            "client=%ux%u, buffers=%u, format=%u, flags=%u).\n",
+            "D3D11 DXGI swapchain initialization exhausted all supported flip configurations "
+            "(last CreateSwapChain HRESULT=0x%08lX, HWND=%p, client=%ux%u, "
+            "buffers=%u, format=%u).\\n",
             static_cast<unsigned long>(hr), static_cast<void *>(window),
             desc.Width, desc.Height, desc.BufferCount,
-            static_cast<unsigned>(desc.Format), flags);
+            static_cast<unsigned>(desc.Format));
         context = nullptr;
         window = nullptr;
         return false;
     }
 
-    factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
-    syncInterval = 1;
-
-    // CreateSwapChainForHwnd already creates the buffers. Calling ResizeBuffers
-    // here is unnecessary and can invalidate or obscure the initial GetBuffer
-    // failure. Fetch the original buffers directly.
-    if (!acquireBackBuffers()) {
-        const bool retryWithoutTearing = flags != 0;
-        releaseBackBuffers();
-        swapChain.Reset();
-        if (retryWithoutTearing) {
-            flags = 0;
-            allowTearing = false;
-            hr = createWithFlags(0);
-            if (SUCCEEDED(hr)) {
-                factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
-                if (acquireBackBuffers())
-                    return true;
-                releaseBackBuffers();
-                swapChain.Reset();
-            }
-            std::fprintf(stderr,
-                "D3D11 DXGI no-tearing retry failed (HRESULT=0x%08lX).\n",
-                static_cast<unsigned long>(hr));
-        }
-        context = nullptr;
-        window = nullptr;
-        return false;
-    }
-    return true;
-}
 
 bool D3D11NativeSwapChain::acquireBackBuffers() {
     if (!swapChain || !context || !context->device) return false;
