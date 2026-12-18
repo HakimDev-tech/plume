@@ -202,7 +202,7 @@ bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
     const HRESULT hr = swapChain->ResizeBuffers(0, width, height, format, flags);
     if (FAILED(hr)) {
         std::fprintf(stderr,
-            "D3D11 DXGI ResizeBuffers(%u,%u) failed (HRESULT=0x%08lX).\\n",
+            "D3D11 DXGI ResizeBuffers(%u,%u) failed (HRESULT=0x%08lX).\n",
             width, height, static_cast<unsigned long>(hr));
         return false;
     }
