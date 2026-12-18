@@ -86,11 +86,12 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
         }
     }
 
-    constexpr std::array<D3D_FEATURE_LEVEL, 4> levels = {
+    // Runtime shaders are compiled as shader model 5.0 DXBC, which requires
+    // D3D feature level 11_0. Do not create a lower-level device that would
+    // initialize successfully but fail later when the game's shaders load.
+    constexpr std::array<D3D_FEATURE_LEVEL, 2> levels = {
         D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0
+        D3D_FEATURE_LEVEL_11_0
     };
 
     auto tryCreate = [&](IDXGIAdapter1 *adapter) -> HRESULT {
@@ -143,6 +144,14 @@ bool D3D11DeviceContext::create(D3D11DeviceContext &result,
         result.device.Reset();
         result.immediateContext.Reset();
         setError(errorMessage, "D3D11CreateDevice failed (HRESULT=" + std::to_string(static_cast<unsigned long>(hr)) + ")");
+        return false;
+    }
+
+    if (result.featureLevel < D3D_FEATURE_LEVEL_11_0) {
+        result.device.Reset();
+        result.immediateContext.Reset();
+        result.adapter.Reset();
+        setError(errorMessage, "D3D11 backend requires feature level 11_0 for shader model 5.0 DXBC.");
         return false;
     }
 
