@@ -132,30 +132,29 @@ bool D3D11NativeSwapChain::acquireBackBuffers() {
         static_cast<unsigned>(desc.Format), static_cast<unsigned>(desc.SwapEffect),
         desc.Flags);
 
-    backBuffers.resize(desc.BufferCount);
-    for (UINT i = 0; i < desc.BufferCount; ++i) {
-        hr = swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture));
-        if (FAILED(hr)) {
-            std::fprintf(stderr,
-                "D3D11 DXGI GetBuffer(%u/%u) failed (HRESULT=0x%08lX).\n",
-                i, desc.BufferCount, static_cast<unsigned long>(hr));
-            releaseBackBuffers();
-            return false;
-        }
-        hr = context->device->CreateRenderTargetView(backBuffers[i].texture.Get(),
-            nullptr, &backBuffers[i].renderTargetView);
-        if (FAILED(hr)) {
-            std::fprintf(stderr,
-                "D3D11 DXGI CreateRenderTargetView(%u) failed (HRESULT=0x%08lX).\n",
-                i, static_cast<unsigned long>(hr));
-            releaseBackBuffers();
-            return false;
-        }
+    // DXGI flip-model swap chains may contain multiple presentation buffers,
+    // but D3D11 applications have writable access only to buffer 0. DXGI rotates
+    // the underlying buffer identities on Present, so expose one logical texture.
+    backBuffers.resize(1);
+    hr = swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffers[0].texture));
+    if (FAILED(hr)) {
+        std::fprintf(stderr,
+            "D3D11 DXGI GetBuffer(0) failed (HRESULT=0x%08lX).\\n",
+            static_cast<unsigned long>(hr));
+        releaseBackBuffers();
+        return false;
+    }
+    hr = context->device->CreateRenderTargetView(backBuffers[0].texture.Get(),
+        nullptr, &backBuffers[0].renderTargetView);
+    if (FAILED(hr)) {
+        std::fprintf(stderr,
+            "D3D11 DXGI CreateRenderTargetView(0) failed (HRESULT=0x%08lX).\\n",
+            static_cast<unsigned long>(hr));
+        releaseBackBuffers();
+        return false;
     }
 
-    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
-    currentBufferIndex = SUCCEEDED(swapChain.As(&chain3))
-        ? chain3->GetCurrentBackBufferIndex() : 0;
+    currentBufferIndex = 0;
     return true;
 }
 
@@ -171,10 +170,10 @@ bool D3D11NativeSwapChain::present() {
     if (!isValid()) return false;
     const UINT presentFlags = allowTearing && syncInterval == 0 ? DXGI_PRESENT_ALLOW_TEARING : 0;
     if (FAILED(swapChain->Present(syncInterval, presentFlags))) return false;
-    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
-    currentBufferIndex = SUCCEEDED(swapChain.As(&chain3))
-        ? chain3->GetCurrentBackBufferIndex()
-        : (currentBufferIndex + 1) % static_cast<UINT>(backBuffers.size());
+    // D3D11 flip-model chains expose the current writable buffer as index 0.
+    // DXGI rotates the underlying resource identities on Present; explicit
+    // backbuffer-index tracking is for APIs such as D3D12.
+    currentBufferIndex = 0;
     return true;
 }
 
