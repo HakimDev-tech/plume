@@ -8,8 +8,10 @@ namespace plume {
 bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND targetWindow,
                                   UINT bufferCount, DXGI_FORMAT bufferFormat,
                                   bool enableTearing) {
-    if (!deviceContext.isValid() || !targetWindow || bufferCount < 2 || bufferCount > 4)
+    if (!deviceContext.isValid() || !targetWindow || !IsWindow(targetWindow) ||
+        bufferCount < 2 || bufferCount > 4)
         return false;
+
     context = &deviceContext;
     window = targetWindow;
     format = bufferFormat;
@@ -17,26 +19,24 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     releaseBackBuffers();
 
     Microsoft::WRL::ComPtr<IDXGIFactory2> factory2;
-    if (FAILED(context->factory.As(&factory2))) {
+    HRESULT hr = context->factory.As(&factory2);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "D3D11 DXGI IDXGIFactory2 query failed (HRESULT=0x%08lX).\n",
+            static_cast<unsigned long>(hr));
         context = nullptr;
         window = nullptr;
         return false;
     }
-
-    BOOL tearing = FALSE;
-    Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
-    allowTearing = enableTearing &&
-        SUCCEEDED(context->factory.As(&factory5)) &&
-        SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-                                                &tearing, sizeof(tearing))) && tearing;
-    flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 
     RECT rc = {};
     if (!GetClientRect(window, &rc)) {
+        std::fprintf(stderr, "D3D11 DXGI GetClientRect failed (error=%lu).\n",
+            static_cast<unsigned long>(GetLastError()));
         context = nullptr;
         window = nullptr;
         return false;
     }
+
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     desc.Width = static_cast<UINT>(std::max<LONG>(1, rc.right - rc.left));
     desc.Height = static_cast<UINT>(std::max<LONG>(1, rc.bottom - rc.top));
@@ -47,78 +47,121 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
     desc.Scaling = DXGI_SCALING_STRETCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+    BOOL tearingSupported = FALSE;
+    Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+    allowTearing = enableTearing &&
+        SUCCEEDED(context->factory.As(&factory5)) &&
+        SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                                                &tearingSupported, sizeof(tearingSupported))) &&
+        tearingSupported;
+    flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
     desc.Flags = flags;
 
-    HRESULT hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                                   &desc, nullptr, nullptr, &swapChain);
-    if (FAILED(hr)) {
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                               &desc, nullptr, nullptr, &swapChain);
-    }
-    // Some WARP/hosted desktop combinations advertise tearing but reject
-    // ALLOW_TEARING for HWND swapchains. Retry both flip effects without the
-    // optional flag before declaring the window session unavailable.
+    auto createWithFlags = [&](UINT creationFlags) -> HRESULT {
+        desc.Flags = creationFlags;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        HRESULT result = factory2->CreateSwapChainForHwnd(
+            context->device.Get(), window, &desc, nullptr, nullptr, &swapChain);
+        if (FAILED(result)) {
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            result = factory2->CreateSwapChainForHwnd(
+                context->device.Get(), window, &desc, nullptr, nullptr, &swapChain);
+        }
+        return result;
+    };
+
+    hr = createWithFlags(flags);
     if (FAILED(hr) && flags != 0) {
+        // Tearing is optional. Retry both supported flip effects without it.
         flags = 0;
         allowTearing = false;
-        desc.Flags = 0;
-        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                               &desc, nullptr, nullptr, &swapChain);
-        if (FAILED(hr)) {
-            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-            hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                                   &desc, nullptr, nullptr, &swapChain);
-        }
+        hr = createWithFlags(0);
     }
     if (FAILED(hr)) {
         std::fprintf(stderr,
-            "D3D11 DXGI CreateSwapChainForHwnd failed (HRESULT=0x%08lX).\\n",
-            static_cast<unsigned long>(hr));
+            "D3D11 DXGI CreateSwapChainForHwnd failed (HRESULT=0x%08lX, HWND=%p, "
+            "client=%ux%u, buffers=%u, format=%u, flags=%u).\n",
+            static_cast<unsigned long>(hr), static_cast<void *>(window),
+            desc.Width, desc.Height, desc.BufferCount,
+            static_cast<unsigned>(desc.Format), flags);
         context = nullptr;
         window = nullptr;
         return false;
     }
+
     factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
     syncInterval = 1;
-    if (!resize(desc.Width, desc.Height)) {
+
+    // CreateSwapChainForHwnd already creates the buffers. Calling ResizeBuffers
+    // here is unnecessary and can invalidate or obscure the initial GetBuffer
+    // failure. Fetch the original buffers directly.
+    if (!acquireBackBuffers()) {
+        const bool retryWithoutTearing = flags != 0;
         releaseBackBuffers();
         swapChain.Reset();
-
-        // A hosted WARP window may create a tearing-enabled swapchain but
-        // reject one of its flip buffers. Retry the entire initialization
-        // without the optional tearing flag before giving up.
-        if (flags != 0) {
+        if (retryWithoutTearing) {
             flags = 0;
             allowTearing = false;
-            desc.Flags = 0;
-            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-            hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                                   &desc, nullptr, nullptr, &swapChain);
-            if (FAILED(hr)) {
-                desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-                hr = factory2->CreateSwapChainForHwnd(context->device.Get(), window,
-                                                       &desc, nullptr, nullptr, &swapChain);
-            }
-            if (SUCCEEDED(hr) && swapChain) {
+            hr = createWithFlags(0);
+            if (SUCCEEDED(hr)) {
                 factory2->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
-                if (resize(desc.Width, desc.Height)) {
-                    syncInterval = 1;
+                if (acquireBackBuffers())
                     return true;
-                }
                 releaseBackBuffers();
                 swapChain.Reset();
             }
             std::fprintf(stderr,
-                "D3D11 DXGI retry without tearing failed (HRESULT=0x%08lX).\\n",
+                "D3D11 DXGI no-tearing retry failed (HRESULT=0x%08lX).\n",
                 static_cast<unsigned long>(hr));
         }
-
         context = nullptr;
         window = nullptr;
         return false;
     }
+    return true;
+}
+
+bool D3D11NativeSwapChain::acquireBackBuffers() {
+    if (!swapChain || !context || !context->device) return false;
+
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    HRESULT hr = swapChain->GetDesc1(&desc);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "D3D11 DXGI GetDesc1 failed (HRESULT=0x%08lX).\n",
+            static_cast<unsigned long>(hr));
+        return false;
+    }
+    std::fprintf(stderr,
+        "D3D11 DXGI swapchain buffers=%u size=%ux%u format=%u effect=%u flags=%u\n",
+        desc.BufferCount, desc.Width, desc.Height,
+        static_cast<unsigned>(desc.Format), static_cast<unsigned>(desc.SwapEffect),
+        desc.Flags);
+
+    backBuffers.resize(desc.BufferCount);
+    for (UINT i = 0; i < desc.BufferCount; ++i) {
+        hr = swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture));
+        if (FAILED(hr)) {
+            std::fprintf(stderr,
+                "D3D11 DXGI GetBuffer(%u/%u) failed (HRESULT=0x%08lX).\n",
+                i, desc.BufferCount, static_cast<unsigned long>(hr));
+            releaseBackBuffers();
+            return false;
+        }
+        hr = context->device->CreateRenderTargetView(backBuffers[i].texture.Get(),
+            nullptr, &backBuffers[i].renderTargetView);
+        if (FAILED(hr)) {
+            std::fprintf(stderr,
+                "D3D11 DXGI CreateRenderTargetView(%u) failed (HRESULT=0x%08lX).\n",
+                i, static_cast<unsigned long>(hr));
+            releaseBackBuffers();
+            return false;
+        }
+    }
+
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
+    currentBufferIndex = SUCCEEDED(swapChain.As(&chain3))
+        ? chain3->GetCurrentBackBufferIndex() : 0;
     return true;
 }
 
@@ -151,50 +194,19 @@ bool D3D11NativeSwapChain::resize() {
 
 bool D3D11NativeSwapChain::resize(UINT width, UINT height) {
     if (!swapChain || !context || !width || !height) return false;
+
     releaseBackBuffers();
     context->immediateContext->ClearState();
     context->immediateContext->Flush();
-    HRESULT hr = swapChain->ResizeBuffers(0, width, height, format, flags);
-    if (FAILED(hr)) {
-        std::fprintf(stderr, "D3D11 DXGI ResizeBuffers failed (HRESULT=0x%08lX).\\n",
-            static_cast<unsigned long>(hr));
-        return false;
-    }
 
-    DXGI_SWAP_CHAIN_DESC1 desc = {};
-    hr = swapChain->GetDesc1(&desc);
+    const HRESULT hr = swapChain->ResizeBuffers(0, width, height, format, flags);
     if (FAILED(hr)) {
-        std::fprintf(stderr, "D3D11 DXGI GetDesc1 failed (HRESULT=0x%08lX).\\n",
-            static_cast<unsigned long>(hr));
+        std::fprintf(stderr,
+            "D3D11 DXGI ResizeBuffers(%u,%u) failed (HRESULT=0x%08lX).\\n",
+            width, height, static_cast<unsigned long>(hr));
         return false;
     }
-    std::fprintf(stderr,
-        "D3D11 DXGI swapchain buffers=%u size=%ux%u format=%u effect=%u flags=%u\\n",
-        desc.BufferCount, desc.Width, desc.Height,
-        static_cast<unsigned>(desc.Format), static_cast<unsigned>(desc.SwapEffect),
-        desc.Flags);
-    backBuffers.resize(desc.BufferCount);
-    for (UINT i = 0; i < desc.BufferCount; ++i) {
-        hr = swapChain->GetBuffer(i, IID_PPV_ARGS(&backBuffers[i].texture));
-        if (FAILED(hr)) {
-            std::fprintf(stderr, "D3D11 DXGI GetBuffer(%u) failed (HRESULT=0x%08lX).\\n",
-                i, static_cast<unsigned long>(hr));
-            releaseBackBuffers();
-            return false;
-        }
-        hr = context->device->CreateRenderTargetView(backBuffers[i].texture.Get(),
-            nullptr, &backBuffers[i].renderTargetView);
-        if (FAILED(hr)) {
-            std::fprintf(stderr, "D3D11 DXGI CreateRenderTargetView(%u) failed (HRESULT=0x%08lX).\\n",
-                i, static_cast<unsigned long>(hr));
-            releaseBackBuffers();
-            return false;
-        }
-    }
-    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
-    currentBufferIndex = SUCCEEDED(swapChain.As(&chain3))
-        ? chain3->GetCurrentBackBufferIndex() : 0;
-    return true;
+    return acquireBackBuffers();
 }
 
 void D3D11NativeSwapChain::releaseBackBuffers() noexcept {
