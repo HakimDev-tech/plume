@@ -69,7 +69,7 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
             hr = createResult;
             std::fprintf(stderr,
                 "D3D11 DXGI CreateSwapChainForHwnd(effect=%u, flags=%u) failed "
-                "(HRESULT=0x%08lX).\\n",
+                "(HRESULT=0x%08lX).\n",
                 static_cast<unsigned>(effect), creationFlags,
                 static_cast<unsigned long>(createResult));
             return false;
@@ -113,6 +113,8 @@ bool D3D11NativeSwapChain::create(D3D11DeviceContext &deviceContext, HWND target
         return false;
     }
 
+    return true;
+}
 
 bool D3D11NativeSwapChain::acquireBackBuffers() {
     if (!swapChain || !context || !context->device) return false;
